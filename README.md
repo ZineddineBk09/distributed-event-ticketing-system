@@ -916,7 +916,7 @@ event-ticketing portfolio-project full-stack
 Requires [GitHub CLI](https://cli.github.com/) (`gh`) authenticated: `gh auth login`
 
 ```bash
-cd "/Users/yassir/Documents/GitHub/Distributed Event Ticketing System"
+cd "./GitHub/Distributed Event Ticketing System"
 
 # 1. Initialize git and commit
 git init
