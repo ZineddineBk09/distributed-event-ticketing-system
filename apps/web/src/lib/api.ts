@@ -1,0 +1,147 @@
+import { API_URL } from './config';
+
+export interface ApiUser {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  stripeCustomerId?: string | null;
+}
+
+export interface AuthResponse {
+  user: ApiUser;
+  tokens: { accessToken: string; refreshToken: string };
+}
+
+function getToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return localStorage.getItem('accessToken');
+}
+
+export async function api<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  const token = getToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string>),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(`${API_URL}${path}`, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || data.error || `Request failed: ${res.status}`);
+  }
+  return data as T;
+}
+
+export const authApi = {
+  login: (email: string, password: string) =>
+    api<AuthResponse>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
+  register: (email: string, password: string, name: string, role?: string) =>
+    api<AuthResponse>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ email, password, name, role }),
+    }),
+  me: () => api<ApiUser>('/users/me'),
+  createStripeCustomer: () =>
+    api<{ stripeCustomerId: string }>('/users/me/stripe-customer', { method: 'POST' }),
+};
+
+export const eventsApi = {
+  list: () => api<EventSummary[]>('/events'),
+  get: (id: string) => api<EventDetail>(`/events/${id}`),
+  getSeats: (eventId: string) => api<SeatInventory[]>(`/events/${eventId}/seats`),
+  hold: (eventId: string, seatId: string) =>
+    api(`/events/${eventId}/seats/${seatId}/hold`, { method: 'POST' }),
+  release: (eventId: string, seatId: string) =>
+    api(`/events/${eventId}/seats/${seatId}/release`, { method: 'POST' }),
+};
+
+export const checkoutApi = {
+  start: (eventId: string, seatIds: string[]) =>
+    api<{ jobId: string; status: string }>('/checkout', {
+      method: 'POST',
+      body: JSON.stringify({ eventId, seatIds }),
+    }),
+  status: (jobId: string) => api<CheckoutJob>(`/checkout/${jobId}`),
+};
+
+export const ordersApi = {
+  list: () => api<Order[]>('/orders'),
+};
+
+export const organizerApi = {
+  list: () => api<EventDetail[]>('/organizer/events'),
+  create: (data: { title: string; description: string; venue: string; datetime: string }) =>
+    api<EventDetail>('/organizer/events', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: string, data: Partial<{ title: string; description: string; venue: string; datetime: string }>) =>
+    api<EventDetail>(`/organizer/events/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  updateSeatMap: (id: string, seatMap: SeatMapDefinition) =>
+    api<EventDetail>(`/organizer/events/${id}/seat-map`, {
+      method: 'PATCH',
+      body: JSON.stringify({ seatMap }),
+    }),
+  publish: (id: string) => api<EventDetail>(`/events/${id}/publish`, { method: 'POST' }),
+  archive: (id: string) => api<EventDetail>(`/events/${id}/archive`, { method: 'POST' }),
+};
+
+export interface EventSummary {
+  _id: string;
+  title: string;
+  description: string;
+  venue: string;
+  datetime: string;
+  images: string[];
+  status: string;
+}
+
+export interface SeatMapDefinition {
+  sections: Array<{
+    id: string;
+    name: string;
+    rows: Array<{
+      id: string;
+      label: string;
+      seats: Array<{ id: string; label: string; price: number; x: number; y: number }>;
+    }>;
+  }>;
+}
+
+export interface EventDetail extends EventSummary {
+  organizerId: string;
+  seatMap: SeatMapDefinition;
+}
+
+export interface SeatInventory {
+  id: string;
+  eventId: string;
+  seatId: string;
+  label: string;
+  price: string;
+  status: 'available' | 'held' | 'sold';
+  heldBy?: string | null;
+  heldUntil?: string | null;
+}
+
+export interface CheckoutJob {
+  id: string;
+  status: 'queued' | 'processing' | 'completed' | 'failed';
+  orderId?: string;
+  clientSecret?: string;
+  errorMessage?: string;
+}
+
+export interface Order {
+  id: string;
+  eventId: string;
+  status: string;
+  total: string;
+  createdAt: string;
+  items: Array<{ seatId: string; label: string; price: string }>;
+}

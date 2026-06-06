@@ -1,0 +1,23 @@
+{
+  "name": "distributed-event-ticketing-system",
+  "private": true,
+  "description": "High-concurrency event ticketing — NestJS microservices, Next.js, Redis, BullMQ, Stripe",
+  "scripts": {
+    "dev": "turbo dev",
+    "build": "turbo build",
+    "lint": "turbo lint",
+    "db:migrate": "pnpm --filter auth-service prisma migrate deploy && pnpm --filter order-service prisma migrate deploy",
+    "db:generate": "pnpm --filter auth-service prisma generate && pnpm --filter order-service prisma generate",
+    "seed": "pnpm --filter auth-service seed && pnpm --filter catalog-service seed && pnpm --filter order-service seed",
+    "docker:up": "docker compose -f docker/docker-compose.yml up -d postgres-auth postgres-order mongodb redis",
+    "docker:down": "docker compose -f docker/docker-compose.yml down"
+  },
+  "devDependencies": {
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.2"
+  },
+  "packageManager": "pnpm@10.33.4",
+  "engines": {
+    "node": ">=18"
+  }
+}

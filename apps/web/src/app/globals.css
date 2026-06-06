@@ -1,0 +1,22 @@
+@import "tailwindcss/base";
+@import "tailwindcss/components";
+@import "tailwindcss/utilities";
+
+:root {
+  --background: #0a0a0f;
+  --foreground: #f4f4f5;
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+  --card: #14141f;
+  --border: #27272a;
+  --muted: #71717a;
+  --success: #22c55e;
+  --warning: #eab308;
+  --danger: #ef4444;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  min-height: 100vh;
+}

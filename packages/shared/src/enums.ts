@@ -1,0 +1,32 @@
+export enum UserRole {
+  BUYER = 'buyer',
+  ORGANIZER = 'organizer',
+  ADMIN = 'admin',
+}
+
+export enum EventStatus {
+  DRAFT = 'draft',
+  PUBLISHED = 'published',
+  ARCHIVED = 'archived',
+}
+
+export enum SeatStatus {
+  AVAILABLE = 'available',
+  HELD = 'held',
+  SOLD = 'sold',
+}
+
+export enum OrderStatus {
+  PENDING = 'pending',
+  AWAITING_PAYMENT = 'awaiting_payment',
+  CONFIRMED = 'confirmed',
+  FAILED = 'failed',
+  CANCELLED = 'cancelled',
+}
+
+export enum CheckoutJobStatus {
+  QUEUED = 'queued',
+  PROCESSING = 'processing',
+  COMPLETED = 'completed',
+  FAILED = 'failed',
+}

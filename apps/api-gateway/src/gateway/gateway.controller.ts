@@ -1,0 +1,230 @@
+import {
+  All,
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  Post,
+  Patch,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import { Request, Response } from 'express';
+import { Throttle } from '@nestjs/throttler';
+import { ProxyService } from '../proxy/proxy.service';
+import { AuthGuard } from '../auth/auth.guard';
+import { Public } from '../auth/public.decorator';
+
+interface AuthedRequest extends Request {
+  user?: {
+    id: string;
+    email: string;
+    name: string;
+    role: string;
+    stripeCustomerId?: string | null;
+  };
+}
+
+@Controller()
+@UseGuards(AuthGuard)
+export class GatewayController {
+  constructor(private proxy: ProxyService) {}
+
+  private send(res: Response, result: { status: number; data: unknown }) {
+    return res.status(result.status).json(result.data);
+  }
+
+  @Public()
+  @Post('auth/register')
+  async register(@Body() body: unknown, @Res() res: Response) {
+    return this.send(res, await this.proxy.forward('auth', 'POST', '/auth/register', { body }));
+  }
+
+  @Public()
+  @Post('auth/login')
+  async login(@Body() body: unknown, @Res() res: Response) {
+    return this.send(res, await this.proxy.forward('auth', 'POST', '/auth/login', { body }));
+  }
+
+  @Public()
+  @Post('auth/refresh')
+  async refresh(@Body() body: unknown, @Res() res: Response) {
+    return this.send(res, await this.proxy.forward('auth', 'POST', '/auth/refresh', { body }));
+  }
+
+  @Get('users/me')
+  async getMe(@Req() req: AuthedRequest, @Res() res: Response) {
+    return this.send(
+      res,
+      await this.proxy.forward('auth', 'GET', '/users/me', { user: req.user }),
+    );
+  }
+
+  @Post('users/me/stripe-customer')
+  async stripeCustomer(@Req() req: AuthedRequest, @Res() res: Response) {
+    const result = await this.proxy.forward('auth', 'POST', '/users/me/stripe-customer', {
+      user: req.user,
+    });
+    if (result.status === 200 || result.status === 201) {
+      req.user = { ...req.user!, ...(result.data as object) };
+    }
+    return this.send(res, result);
+  }
+
+  @Public()
+  @Get('events')
+  async listEvents(@Res() res: Response) {
+    return this.send(res, await this.proxy.forward('catalog', 'GET', '/events'));
+  }
+
+  @Public()
+  @Get('events/:id')
+  async getEvent(@Param('id') id: string, @Res() res: Response) {
+    return this.send(res, await this.proxy.forward('catalog', 'GET', `/events/${id}`));
+  }
+
+  @Get('organizer/events')
+  async organizerEvents(@Req() req: AuthedRequest, @Res() res: Response) {
+    return this.send(
+      res,
+      await this.proxy.forward('catalog', 'GET', '/organizer/events', { user: req.user }),
+    );
+  }
+
+  @Post('organizer/events')
+  async createEvent(@Req() req: AuthedRequest, @Body() body: unknown, @Res() res: Response) {
+    return this.send(
+      res,
+      await this.proxy.forward('catalog', 'POST', '/organizer/events', { body, user: req.user }),
+    );
+  }
+
+  @Patch('organizer/events/:id')
+  async updateEvent(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res() res: Response,
+  ) {
+    return this.send(
+      res,
+      await this.proxy.forward('catalog', 'PATCH', `/organizer/events/${id}`, {
+        body,
+        user: req.user,
+      }),
+    );
+  }
+
+  @Patch('organizer/events/:id/seat-map')
+  async updateSeatMap(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res() res: Response,
+  ) {
+    return this.send(
+      res,
+      await this.proxy.forward('catalog', 'PATCH', `/organizer/events/${id}/seat-map`, {
+        body,
+        user: req.user,
+      }),
+    );
+  }
+
+  @Post('events/:id/publish')
+  async publishEvent(@Req() req: AuthedRequest, @Param('id') id: string, @Res() res: Response) {
+    return this.send(
+      res,
+      await this.proxy.forward('catalog', 'POST', `/events/${id}/publish`, { user: req.user }),
+    );
+  }
+
+  @Post('events/:id/archive')
+  async archiveEvent(@Req() req: AuthedRequest, @Param('id') id: string, @Res() res: Response) {
+    return this.send(
+      res,
+      await this.proxy.forward('catalog', 'POST', `/events/${id}/archive`, { user: req.user }),
+    );
+  }
+
+  @Public()
+  @Get('events/:eventId/seats')
+  async getSeats(@Param('eventId') eventId: string, @Res() res: Response) {
+    return this.send(
+      res,
+      await this.proxy.forward('order', 'GET', `/inventory/events/${eventId}/seats`),
+    );
+  }
+
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @Post('events/:eventId/seats/:seatId/hold')
+  async holdSeat(
+    @Req() req: AuthedRequest,
+    @Param('eventId') eventId: string,
+    @Param('seatId') seatId: string,
+    @Res() res: Response,
+  ) {
+    return this.send(
+      res,
+      await this.proxy.forward('order', 'POST', `/events/${eventId}/seats/${seatId}/hold`, {
+        body: { userId: req.user!.id },
+        user: req.user,
+      }),
+    );
+  }
+
+  @Post('events/:eventId/seats/:seatId/release')
+  async releaseSeat(
+    @Req() req: AuthedRequest,
+    @Param('eventId') eventId: string,
+    @Param('seatId') seatId: string,
+    @Res() res: Response,
+  ) {
+    return this.send(
+      res,
+      await this.proxy.forward('order', 'POST', `/events/${eventId}/seats/${seatId}/release`, {
+        body: { userId: req.user!.id },
+        user: req.user,
+      }),
+    );
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Post('checkout')
+  async checkout(@Req() req: AuthedRequest, @Body() body: unknown, @Res() res: Response) {
+    const result = await this.proxy.forward('order', 'POST', '/checkout', {
+      body,
+      user: req.user,
+    });
+    return res.status(result.status === 200 ? 202 : result.status).json(result.data);
+  }
+
+  @Get('checkout/:jobId')
+  async checkoutStatus(
+    @Req() req: AuthedRequest,
+    @Param('jobId') jobId: string,
+    @Res() res: Response,
+  ) {
+    return this.send(
+      res,
+      await this.proxy.forward('order', 'GET', `/checkout/${jobId}`, { user: req.user }),
+    );
+  }
+
+  @Get('orders')
+  async orders(@Req() req: AuthedRequest, @Res() res: Response) {
+    return this.send(res, await this.proxy.forward('order', 'GET', '/orders', { user: req.user }));
+  }
+
+  @Public()
+  @All('stripe/webhook')
+  async stripeWebhook(@Req() req: Request, @Res() res: Response, @Headers() headers: Record<string, string>) {
+    const result = await this.proxy.forward('order', 'POST', '/stripe/webhook', {
+      body: req.body,
+      headers: { 'stripe-signature': headers['stripe-signature'] ?? '' },
+    });
+    return this.send(res, result);
+  }
+}
