@@ -54,13 +54,14 @@ export function SeatMap({ event, seats, userId, onSeatClick, onSeatsUpdate }: Se
         }
         return next;
       });
+      onSeatsUpdate();
     });
 
     return () => {
       socket.emit('leave-event', { eventId: event._id });
       socket.disconnect();
     };
-  }, [event._id, accessToken, userId]);
+  }, [event._id, accessToken, userId, onSeatsUpdate]);
 
   const seatStatusMap = useMemo(() => localSeats, [localSeats]);
 

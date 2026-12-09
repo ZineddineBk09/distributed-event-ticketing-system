@@ -10,13 +10,30 @@ import Link from 'next/link';
 export default function OrdersContent() {
   const { user } = useAuthStore();
   const searchParams = useSearchParams();
-  const success = searchParams.get('success');
+  const pendingOrderId = searchParams.get('orderId');
+  const isPendingReturn = searchParams.get('pending') === '1';
 
   const { data: orders, isLoading } = useQuery({
     queryKey: ['orders'],
     queryFn: ordersApi.list,
     enabled: !!user,
+    refetchInterval: (query) => {
+      if (!isPendingReturn) return false;
+      const list = query.state.data;
+      if (!list) return 1500;
+      const target = pendingOrderId
+        ? list.find((o) => o.id === pendingOrderId)
+        : list[0];
+      if (!target || target.status === 'awaiting_payment' || target.status === 'pending') {
+        return 1500;
+      }
+      return false;
+    },
   });
+
+  const targetOrder = pendingOrderId
+    ? orders?.find((o) => o.id === pendingOrderId)
+    : undefined;
 
   if (!user) {
     return (
@@ -31,11 +48,26 @@ export default function OrdersContent() {
   return (
     <div>
       <h1 className="text-2xl font-bold mb-4">My Orders</h1>
-      {success && (
+      {isPendingReturn && targetOrder?.status === 'confirmed' && (
         <div className="mb-4 p-4 bg-emerald-900/30 border border-emerald-700 rounded-lg text-emerald-300">
-          Payment successful! Your tickets are confirmed.
+          Payment confirmed! Your tickets are ready.
         </div>
       )}
+      {isPendingReturn &&
+        (!targetOrder ||
+          targetOrder.status === 'awaiting_payment' ||
+          targetOrder.status === 'pending') && (
+          <div className="mb-4 p-4 bg-yellow-900/30 border border-yellow-700 rounded-lg text-yellow-300 flex items-center gap-3">
+            <div className="w-4 h-4 border-2 border-yellow-300 border-t-transparent rounded-full animate-spin" />
+            <span>Confirming payment with Stripe webhook...</span>
+          </div>
+        )}
+      {isPendingReturn &&
+        (targetOrder?.status === 'failed' || targetOrder?.status === 'cancelled') && (
+          <div className="mb-4 p-4 bg-red-900/30 border border-red-700 rounded-lg text-red-300">
+            Payment failed or reservation expired. Any held seats have been released.
+          </div>
+        )}
       {isLoading && <p className="text-muted">Loading orders...</p>}
       <div className="space-y-4">
         {orders?.map((order) => (

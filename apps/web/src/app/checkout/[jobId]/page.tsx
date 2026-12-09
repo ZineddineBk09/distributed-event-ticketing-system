@@ -10,12 +10,14 @@ import { Button, Card } from '@/components/ui';
 
 const stripePromise = STRIPE_KEY.startsWith('pk_') ? loadStripe(STRIPE_KEY) : null;
 
-function CheckoutForm({ jobId }: { jobId: string }) {
+function CheckoutForm({ orderId }: { orderId?: string }) {
   const stripe = useStripe();
   const elements = useElements();
   const router = useRouter();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const ordersUrl = orderId ? `/orders?orderId=${orderId}&pending=1` : '/orders?pending=1';
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -26,7 +28,7 @@ function CheckoutForm({ jobId }: { jobId: string }) {
 
     const { error: submitError } = await stripe.confirmPayment({
       elements,
-      confirmParams: { return_url: `${window.location.origin}/orders?success=1` },
+      confirmParams: { return_url: `${window.location.origin}${ordersUrl}` },
       redirect: 'if_required',
     });
 
@@ -34,7 +36,7 @@ function CheckoutForm({ jobId }: { jobId: string }) {
       setError(submitError.message ?? 'Payment failed');
       setLoading(false);
     } else {
-      router.push('/orders?success=1');
+      router.push(ordersUrl);
     }
   }
 
@@ -42,9 +44,11 @@ function CheckoutForm({ jobId }: { jobId: string }) {
     return (
       <Card>
         <p className="text-muted mb-4">
-          Stripe publishable key not configured. Running in mock payment mode.
+          Stripe publishable key not configured. Configure Stripe keys and webhooks to complete payment.
         </p>
-        <Button onClick={() => router.push('/orders?success=1')}>Complete Mock Payment</Button>
+        <Button variant="secondary" onClick={() => router.push(ordersUrl)}>
+          View Order Status
+        </Button>
       </Card>
     );
   }
@@ -66,6 +70,7 @@ export default function CheckoutPage() {
   const { jobId } = useParams<{ jobId: string }>();
   const router = useRouter();
   const [clientSecret, setClientSecret] = useState<string | null>(null);
+  const [orderId, setOrderId] = useState<string | undefined>(undefined);
   const [status, setStatus] = useState('queued');
   const [error, setError] = useState('');
 
@@ -81,6 +86,7 @@ export default function CheckoutPage() {
         setStatus(job.status);
 
         if (job.status === 'completed' && job.clientSecret) {
+          setOrderId(job.orderId);
           setClientSecret(job.clientSecret);
           return;
         }
@@ -137,11 +143,11 @@ export default function CheckoutPage() {
 
       {clientSecret && stripePromise && (
         <Elements stripe={stripePromise} options={{ clientSecret }}>
-          <CheckoutForm jobId={jobId} />
+          <CheckoutForm orderId={orderId} />
         </Elements>
       )}
 
-      {clientSecret && !stripePromise && <CheckoutForm jobId={jobId} />}
+      {clientSecret && !stripePromise && <CheckoutForm orderId={orderId} />}
     </div>
   );
 }

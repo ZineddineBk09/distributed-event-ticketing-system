@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { eventsApi, checkoutApi, authApi } from '@/lib/api';
@@ -12,10 +12,10 @@ export default function EventDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const { user } = useAuthStore();
-  const [heldSeats, setHeldSeats] = useState<string[]>([]);
   const [loading, setLoading] = useState<string | null>(null);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [error, setError] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const { data: event, isLoading } = useQuery({
     queryKey: ['event', id],
@@ -26,11 +26,44 @@ export default function EventDetailPage() {
     data: seats,
     refetch: refetchSeats,
   } = useQuery({
-    queryKey: ['seats', id],
+    queryKey: ['seats', id, user?.id],
     queryFn: () => eventsApi.getSeats(id),
     enabled: !!id,
-    refetchInterval: 30000,
+    refetchInterval: 15000,
   });
+
+  const heldSeatRecords = useMemo(() => {
+    if (!seats || !user) return [];
+    return seats.filter(
+      (s) =>
+        s.status === 'held' &&
+        (s.isHeldByMe || s.heldBy === user.id) &&
+        (!s.heldUntil || new Date(s.heldUntil).getTime() > nowMs),
+    );
+  }, [seats, user, nowMs]);
+
+  const heldSeats = useMemo(() => heldSeatRecords.map((s) => s.seatId), [heldSeatRecords]);
+
+  const earliestExpiryMs = useMemo(() => {
+    const times = heldSeatRecords
+      .map((s) => (s.heldUntil ? new Date(s.heldUntil).getTime() : null))
+      .filter((t): t is number => t !== null);
+    return times.length > 0 ? Math.min(...times) : null;
+  }, [heldSeatRecords]);
+
+  useEffect(() => {
+    if (!earliestExpiryMs) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [earliestExpiryMs]);
+
+  const remainingLabel = useMemo(() => {
+    if (!earliestExpiryMs) return null;
+    const diffSec = Math.max(0, Math.floor((earliestExpiryMs - nowMs) / 1000));
+    const mins = Math.floor(diffSec / 60);
+    const secs = diffSec % 60;
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+  }, [earliestExpiryMs, nowMs]);
 
   const totalPrice = useMemo(() => {
     if (!event || !seats) return 0;
@@ -55,10 +88,8 @@ export default function EventDetailPage() {
       try {
         if (heldSeats.includes(seatId)) {
           await eventsApi.release(id, seatId);
-          setHeldSeats((prev) => prev.filter((s) => s !== seatId));
         } else if (status === 'available') {
           await eventsApi.hold(id, seatId);
-          setHeldSeats((prev) => [...prev, seatId]);
         }
         await refetchSeats();
       } catch (err) {
@@ -118,7 +149,14 @@ export default function EventDetailPage() {
 
         <div>
           <Card className="sticky top-20">
-            <h2 className="font-semibold mb-4">Your Selection</h2>
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="font-semibold">Your Selection</h2>
+              {remainingLabel && (
+                <span className="text-xs px-2 py-1 rounded bg-yellow-900/40 text-yellow-300 font-mono">
+                  Hold expires in {remainingLabel}
+                </span>
+              )}
+            </div>
             {heldSeats.length === 0 ? (
               <p className="text-muted text-sm">Click available seats to hold them</p>
             ) : (
