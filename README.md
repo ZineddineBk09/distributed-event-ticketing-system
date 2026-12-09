@@ -2,6 +2,7 @@
 
 > A production-style, backend-heavy ticketing platform built to showcase **high concurrency**, **ACID order processing**, and **race-condition prevention** — with a real-time seat map, microservices, message queues, and Stripe test-mode payments.
 
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Netlify-00C7B7?style=flat-square&logo=netlify)](https://ticketflow-event-ticketing.netlify.app)
 ![Next.js](https://img.shields.io/badge/Next.js-15-black?style=flat-square&logo=next.js)
 ![NestJS](https://img.shields.io/badge/NestJS-10-E0234E?style=flat-square&logo=nestjs)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square&logo=typescript)
@@ -10,6 +11,8 @@
 ![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=flat-square&logo=redis)
 ![Stripe](https://img.shields.io/badge/Stripe-Test-635BFF?style=flat-square&logo=stripe)
 ![Turborepo](https://img.shields.io/badge/Turborepo-monorepo-EF4444?style=flat-square)
+
+> **Live Demo:** **[https://ticketflow-event-ticketing.netlify.app](https://ticketflow-event-ticketing.netlify.app)** — interactive client-side demo (`localStorage` + `BroadcastChannel` multi-tab seat sync, 1-click Buyer/Organizer/Admin login, simulated Stripe checkout, QR pass generation, and gate check-in scanner).
 
 ---
 

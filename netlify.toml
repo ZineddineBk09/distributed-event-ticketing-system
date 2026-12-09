@@ -12,20 +12,20 @@
 
 [[redirects]]
   from = "/events/*"
-  to = "/events/_/index.html"
+  to = "/events/_.html"
   status = 200
 
 [[redirects]]
   from = "/checkout/*"
-  to = "/checkout/_/index.html"
+  to = "/checkout/_.html"
   status = 200
 
 [[redirects]]
   from = "/admin/events/*/seat-map"
-  to = "/admin/events/_/seat-map/index.html"
+  to = "/admin/events/_/seat-map.html"
   status = 200
 
 [[redirects]]
   from = "/admin/events/*"
-  to = "/admin/events/_/index.html"
+  to = "/admin/events/_.html"
   status = 200
