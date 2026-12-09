@@ -1,12 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import { firstValueFrom } from 'rxjs';
-import { AxiosRequestConfig } from 'axios';
-import { signInternalHeaders } from '@ticketing/shared/server';
+import { AxiosError, AxiosRequestConfig } from 'axios';
+import { getRequestId, signInternalHeaders } from '@ticketing/shared/server';
 
 @Injectable()
 export class ProxyService {
+  private readonly logger = new Logger(ProxyService.name);
+
   constructor(
     private http: HttpService,
     private config: ConfigService,
@@ -38,6 +40,11 @@ export class ProxyService {
       }
     }
 
+    const requestId = getRequestId();
+    if (requestId) {
+      headers['x-request-id'] = requestId;
+    }
+
     const internalHeaders = signInternalHeaders({
       method,
       path,
@@ -47,18 +54,36 @@ export class ProxyService {
     });
     Object.assign(headers, internalHeaders);
 
+    const timeoutMs = Number(this.config.get('PROXY_TIMEOUT_MS', 5000)) || 5000;
+
     const config: AxiosRequestConfig = {
       method: method as AxiosRequestConfig['method'],
       url: `${baseUrls[service]}${path}`,
       headers,
       data: options.body,
+      timeout: timeoutMs,
       validateStatus: () => true,
       ...(Buffer.isBuffer(options.body)
         ? { transformRequest: [(data: unknown) => data] }
         : {}),
     };
 
-    const response = await firstValueFrom(this.http.request(config));
-    return { status: response.status, data: response.data };
+    try {
+      const response = await firstValueFrom(this.http.request(config));
+      return { status: response.status, data: response.data };
+    } catch (err) {
+      const axiosErr = err as AxiosError;
+      const isTimeout = axiosErr.code === 'ECONNABORTED' || axiosErr.code === 'ETIMEDOUT';
+      this.logger.error(
+        `Upstream ${service} error on ${method} ${path}: ${axiosErr.message}`,
+      );
+      return {
+        status: isTimeout ? 504 : 502,
+        data: {
+          statusCode: isTimeout ? 504 : 502,
+          message: isTimeout ? `${service} service timed out` : `${service} service unavailable`,
+        },
+      };
+    }
   }
 }

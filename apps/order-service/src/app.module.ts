@@ -9,6 +9,7 @@ import { CheckoutModule } from './checkout/checkout.module';
 import { OrdersModule } from './orders/orders.module';
 import { WebsocketModule } from './websocket/websocket.module';
 import { InternalAuthGuard } from './auth/internal-auth.guard';
+import { HealthController } from './health.controller';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { InternalAuthGuard } from './auth/internal-auth.guard';
     CheckoutModule,
     OrdersModule,
   ],
+  controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: InternalAuthGuard }],
 })
 export class AppModule {}

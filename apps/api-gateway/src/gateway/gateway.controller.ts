@@ -40,6 +40,31 @@ export class GatewayController {
   }
 
   @Public()
+  @Get('health/live')
+  live() {
+    return { status: 'ok', service: 'api-gateway' };
+  }
+
+  @Public()
+  @Get('health/ready')
+  async ready(@Res() res: Response) {
+    const [auth, catalog, order] = await Promise.all([
+      this.proxy.forward('auth', 'GET', '/health/ready'),
+      this.proxy.forward('catalog', 'GET', '/health/ready'),
+      this.proxy.forward('order', 'GET', '/health/ready'),
+    ]);
+    const allUp = auth.status === 200 && catalog.status === 200 && order.status === 200;
+    return res.status(allUp ? 200 : 503).json({
+      status: allUp ? 'ready' : 'degraded',
+      services: {
+        auth: auth.status === 200 ? 'up' : 'down',
+        catalog: catalog.status === 200 ? 'up' : 'down',
+        order: order.status === 200 ? 'up' : 'down',
+      },
+    });
+  }
+
+  @Public()
   @Post('auth/register')
   async register(@Body() body: unknown, @Res() res: Response) {
     return this.send(res, await this.proxy.forward('auth', 'POST', '/auth/register', { body }));

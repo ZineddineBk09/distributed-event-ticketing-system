@@ -23,6 +23,10 @@ export class InternalAuthGuard implements CanActivate {
     if (skip) return true;
 
     const request = context.switchToHttp().getRequest();
+    const path = (request.originalUrl ?? request.url ?? '').split('?')[0];
+    if (path === '/health/live' || path === '/health/ready') {
+      return true;
+    }
     const result = verifyInternalRequest(request);
     if (!result.ok) {
       throw new UnauthorizedException(result.reason ?? 'Unauthorized internal request');

@@ -9,7 +9,7 @@ import { Model } from 'mongoose';
 import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import { firstValueFrom } from 'rxjs';
-import { signInternalHeaders } from '@ticketing/shared/server';
+import { getRequestId, signInternalHeaders } from '@ticketing/shared/server';
 import {
   CreateEventInput,
   UpdateEventInput,
@@ -96,6 +96,7 @@ export class EventsService {
     }
 
     const orderServiceUrl = this.config.get<string>('ORDER_SERVICE_URL', 'http://localhost:3003');
+    const requestId = getRequestId();
     await firstValueFrom(
       this.http.post(
         `${orderServiceUrl}/inventory/init`,
@@ -104,7 +105,11 @@ export class EventsService {
           seatMap: event.seatMap,
         },
         {
-          headers: signInternalHeaders({ method: 'POST', path: '/inventory/init' }),
+          timeout: 5000,
+          headers: {
+            ...(requestId ? { 'x-request-id': requestId } : {}),
+            ...signInternalHeaders({ method: 'POST', path: '/inventory/init' }),
+          },
         },
       ),
     );
