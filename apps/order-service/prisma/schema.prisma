@@ -96,3 +96,11 @@ model CheckoutJob {
   @@index([userId])
   @@map("checkout_jobs")
 }
+
+model ProcessedStripeEvent {
+  id          String   @id
+  type        String
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@map("processed_stripe_events")
+}

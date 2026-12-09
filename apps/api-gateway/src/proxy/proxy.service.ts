@@ -42,6 +42,9 @@ export class ProxyService {
       headers,
       data: options.body,
       validateStatus: () => true,
+      ...(Buffer.isBuffer(options.body)
+        ? { transformRequest: [(data: unknown) => data] }
+        : {}),
     };
 
     const response = await firstValueFrom(this.http.request(config));

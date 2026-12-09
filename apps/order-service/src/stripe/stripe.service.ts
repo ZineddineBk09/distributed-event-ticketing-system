@@ -1,15 +1,50 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Stripe from 'stripe';
 
+function isConfiguredStripeKey(value: string | undefined, prefix: string): value is string {
+  return Boolean(
+    value &&
+      value.startsWith(prefix) &&
+      !value.includes('your_key') &&
+      !value.includes('your_webhook_secret'),
+  );
+}
+
 @Injectable()
-export class StripeService {
+export class StripeService implements OnModuleInit {
+  private readonly logger = new Logger(StripeService.name);
   private stripe: Stripe | null = null;
+  private webhookSecret: string | null = null;
 
   constructor(private config: ConfigService) {
     const key = this.config.get<string>('STRIPE_SECRET_KEY');
-    if (key && key.startsWith('sk_')) {
+    const webhookSecret = this.config.get<string>('STRIPE_WEBHOOK_SECRET');
+
+    if (isConfiguredStripeKey(key, 'sk_')) {
       this.stripe = new Stripe(key);
+    }
+    if (isConfiguredStripeKey(webhookSecret, 'whsec_')) {
+      this.webhookSecret = webhookSecret;
+    }
+  }
+
+  onModuleInit() {
+    const isProd = this.config.get<string>('NODE_ENV') === 'production';
+    if (isProd && (!this.stripe || !this.webhookSecret)) {
+      throw new Error(
+        'STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET must be valid in production',
+      );
+    }
+    if (!this.stripe) {
+      this.logger.warn(
+        'Stripe secret key is not configured; PaymentIntent creation is running in local dev mock mode',
+      );
+    }
+    if (!this.webhookSecret) {
+      this.logger.warn(
+        'STRIPE_WEBHOOK_SECRET is not configured; /stripe/webhook will reject unsigned requests',
+      );
     }
   }
 
@@ -53,11 +88,18 @@ export class StripeService {
     }
   }
 
-  constructWebhookEvent(payload: Buffer, signature: string) {
-    if (!this.stripe) return null;
-    const secret = this.config.get<string>('STRIPE_WEBHOOK_SECRET');
-    if (!secret) return null;
-    return this.stripe.webhooks.constructEvent(payload, signature, secret);
+  constructWebhookEvent(payload: Buffer, signature: string): Stripe.Event {
+    if (!this.stripe || !this.webhookSecret) {
+      throw new BadRequestException('Stripe webhook verification is not configured');
+    }
+    if (!signature) {
+      throw new BadRequestException('Missing stripe-signature header');
+    }
+    try {
+      return this.stripe.webhooks.constructEvent(payload, signature, this.webhookSecret);
+    } catch {
+      throw new BadRequestException('Invalid Stripe webhook signature');
+    }
   }
 
   getStripe(): Stripe | null {

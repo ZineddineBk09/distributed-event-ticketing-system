@@ -1,5 +1,6 @@
 import {
   All,
+  BadRequestException,
   Body,
   Controller,
   ForbiddenException,
@@ -8,6 +9,7 @@ import {
   Param,
   Post,
   Patch,
+  RawBodyRequest,
   Req,
   Res,
   UseGuards,
@@ -240,10 +242,20 @@ export class GatewayController {
 
   @Public()
   @All('stripe/webhook')
-  async stripeWebhook(@Req() req: Request, @Res() res: Response, @Headers() headers: Record<string, string>) {
+  async stripeWebhook(
+    @Req() req: RawBodyRequest<Request>,
+    @Res() res: Response,
+    @Headers() headers: Record<string, string>,
+  ) {
+    if (!req.rawBody) {
+      throw new BadRequestException('Missing raw webhook payload');
+    }
     const result = await this.proxy.forward('order', 'POST', '/stripe/webhook', {
-      body: req.body,
-      headers: { 'stripe-signature': headers['stripe-signature'] ?? '' },
+      body: req.rawBody,
+      headers: {
+        'stripe-signature': headers['stripe-signature'] ?? '',
+        'content-type': headers['content-type'] ?? 'application/json',
+      },
     });
     return this.send(res, result);
   }

@@ -1,5 +1,14 @@
-import { Controller, Headers, Post, RawBodyRequest, Req } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Headers,
+  Logger,
+  Post,
+  RawBodyRequest,
+  Req,
+} from '@nestjs/common';
 import { Request } from 'express';
+import Stripe from 'stripe';
 import { SeatStatus } from '@ticketing/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { StripeService } from './stripe.service';
@@ -7,6 +16,8 @@ import { SeatEventsService } from '../events/seat-events.service';
 
 @Controller('stripe')
 export class StripeWebhookController {
+  private readonly logger = new Logger(StripeWebhookController.name);
+
   constructor(
     private stripeService: StripeService,
     private prisma: PrismaService,
@@ -20,132 +31,191 @@ export class StripeWebhookController {
   ) {
     const rawBody = req.rawBody;
     if (!rawBody) {
-      return { received: false };
+      throw new BadRequestException('Missing raw webhook body');
     }
 
     const event = this.stripeService.constructWebhookEvent(rawBody, signature);
 
-    if (!event) {
-      const body = req.body as {
-        type?: string;
-        data?: { object?: { metadata?: { orderId?: string } } };
-      };
-      const orderId = body?.data?.object?.metadata?.orderId;
-      if (orderId && body?.type === 'payment_intent.succeeded') {
-        await this.confirmOrderAndSoldSeats(orderId);
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      const alreadyProcessed = await tx.processedStripeEvent.findUnique({
+        where: { id: event.id },
+      });
+      if (alreadyProcessed) {
+        return { deduplicated: true, broadcasts: [] as Array<{ eventId: string; seatId: string; status: SeatStatus }> };
+      }
+
+      let broadcasts: Array<{ eventId: string; seatId: string; status: SeatStatus }> = [];
+
+      if (event.type === 'payment_intent.succeeded') {
+        const intent = event.data.object as Stripe.PaymentIntent;
+        const orderId = intent.metadata?.orderId;
+        if (orderId) {
+          broadcasts = await this.confirmOrderAndSoldSeats(tx, orderId, intent);
+        }
       } else if (
-        orderId &&
-        (body?.type === 'payment_intent.payment_failed' || body?.type === 'payment_intent.canceled')
+        event.type === 'payment_intent.payment_failed' ||
+        event.type === 'payment_intent.canceled'
       ) {
-        await this.failOrderAndReleaseSeats(orderId);
-      }
-      return { received: true, mode: 'mock' };
-    }
-
-    if (event.type === 'payment_intent.succeeded') {
-      const intent = event.data.object as { metadata?: { orderId?: string } };
-      const orderId = intent.metadata?.orderId;
-      if (orderId) {
-        await this.confirmOrderAndSoldSeats(orderId);
-      }
-    } else if (
-      event.type === 'payment_intent.payment_failed' ||
-      event.type === 'payment_intent.canceled'
-    ) {
-      const intent = event.data.object as { metadata?: { orderId?: string } };
-      const orderId = intent.metadata?.orderId;
-      if (orderId) {
-        await this.failOrderAndReleaseSeats(orderId);
-      }
-    }
-
-    return { received: true };
-  }
-
-  private async confirmOrderAndSoldSeats(orderId: string) {
-    const seatsToBroadcast = await this.prisma.$transaction(async (tx) => {
-      const order = await tx.order.findUnique({
-        where: { id: orderId },
-        include: { items: true },
-      });
-      if (!order || order.status !== 'awaiting_payment') {
-        return [];
+        const intent = event.data.object as Stripe.PaymentIntent;
+        const orderId = intent.metadata?.orderId;
+        if (orderId) {
+          broadcasts = await this.failOrderAndReleaseSeats(tx, orderId);
+        }
+      } else if (event.type === 'charge.refunded') {
+        const charge = event.data.object as Stripe.Charge;
+        const paymentIntentId =
+          typeof charge.payment_intent === 'string'
+            ? charge.payment_intent
+            : charge.payment_intent?.id;
+        if (paymentIntentId) {
+          broadcasts = await this.refundOrderByPaymentIntent(tx, paymentIntentId);
+        }
       }
 
-      await tx.order.update({
-        where: { id: orderId },
-        data: { status: 'confirmed' },
+      await tx.processedStripeEvent.create({
+        data: { id: event.id, type: event.type },
       });
 
-      const seatIds = order.items.map((item) => item.seatId);
-      await tx.seatInventory.updateMany({
-        where: {
-          eventId: order.eventId,
-          seatId: { in: seatIds },
-          reservedOrderId: orderId,
-        },
-        data: {
-          status: 'sold',
-          heldBy: null,
-          heldUntil: null,
-          reservedOrderId: null,
-          version: { increment: 1 },
-        },
-      });
-
-      return seatIds.map((seatId) => ({ eventId: order.eventId, seatId }));
+      return { deduplicated: false, broadcasts };
     });
 
-    for (const seat of seatsToBroadcast) {
+    for (const seat of outcome.broadcasts) {
       await this.seatEvents.publishSeatUpdate({
         eventId: seat.eventId,
         seatId: seat.seatId,
-        status: SeatStatus.SOLD,
+        status: seat.status,
       });
     }
+
+    return { received: true, ...(outcome.deduplicated ? { deduplicated: true } : {}) };
   }
 
-  private async failOrderAndReleaseSeats(orderId: string) {
-    const seatsToBroadcast = await this.prisma.$transaction(async (tx) => {
-      const order = await tx.order.findUnique({
-        where: { id: orderId },
-        include: { items: true },
-      });
-      if (!order || order.status !== 'awaiting_payment') {
-        return [];
-      }
+  private async confirmOrderAndSoldSeats(
+    tx: Parameters<Parameters<PrismaService['$transaction']>[0]>[0],
+    orderId: string,
+    intent: Stripe.PaymentIntent,
+  ) {
+    const order = await tx.order.findUnique({
+      where: { id: orderId },
+      include: { items: true },
+    });
+    if (!order || order.status !== 'awaiting_payment') {
+      return [];
+    }
 
-      await tx.order.update({
-        where: { id: orderId },
-        data: { status: 'failed' },
-      });
+    const expectedCents = Math.round(Number(order.total) * 100);
+    if (intent.currency !== 'usd' || intent.amount_received < expectedCents) {
+      this.logger.error(
+        `Payment mismatch for order ${orderId}: expected ${expectedCents} usd, got ${intent.amount_received} ${intent.currency}`,
+      );
+      throw new BadRequestException('Payment amount or currency mismatch');
+    }
 
-      const seatIds = order.items.map((item) => item.seatId);
-      await tx.seatInventory.updateMany({
-        where: {
-          eventId: order.eventId,
-          seatId: { in: seatIds },
-          reservedOrderId: orderId,
-          status: 'reserved',
-        },
-        data: {
-          status: 'available',
-          heldBy: null,
-          heldUntil: null,
-          reservedOrderId: null,
-          version: { increment: 1 },
-        },
-      });
-
-      return seatIds.map((seatId) => ({ eventId: order.eventId, seatId }));
+    await tx.order.update({
+      where: { id: orderId },
+      data: { status: 'confirmed' },
     });
 
-    for (const seat of seatsToBroadcast) {
-      await this.seatEvents.publishSeatUpdate({
-        eventId: seat.eventId,
-        seatId: seat.seatId,
-        status: SeatStatus.AVAILABLE,
-      });
+    const seatIds = order.items.map((item) => item.seatId);
+    await tx.seatInventory.updateMany({
+      where: {
+        eventId: order.eventId,
+        seatId: { in: seatIds },
+        reservedOrderId: orderId,
+      },
+      data: {
+        status: 'sold',
+        heldBy: null,
+        heldUntil: null,
+        reservedOrderId: null,
+        version: { increment: 1 },
+      },
+    });
+
+    return seatIds.map((seatId) => ({
+      eventId: order.eventId,
+      seatId,
+      status: SeatStatus.SOLD,
+    }));
+  }
+
+  private async failOrderAndReleaseSeats(
+    tx: Parameters<Parameters<PrismaService['$transaction']>[0]>[0],
+    orderId: string,
+  ) {
+    const order = await tx.order.findUnique({
+      where: { id: orderId },
+      include: { items: true },
+    });
+    if (!order || order.status !== 'awaiting_payment') {
+      return [];
     }
+
+    await tx.order.update({
+      where: { id: orderId },
+      data: { status: 'failed' },
+    });
+
+    const seatIds = order.items.map((item) => item.seatId);
+    await tx.seatInventory.updateMany({
+      where: {
+        eventId: order.eventId,
+        seatId: { in: seatIds },
+        reservedOrderId: orderId,
+        status: 'reserved',
+      },
+      data: {
+        status: 'available',
+        heldBy: null,
+        heldUntil: null,
+        reservedOrderId: null,
+        version: { increment: 1 },
+      },
+    });
+
+    return seatIds.map((seatId) => ({
+      eventId: order.eventId,
+      seatId,
+      status: SeatStatus.AVAILABLE,
+    }));
+  }
+
+  private async refundOrderByPaymentIntent(
+    tx: Parameters<Parameters<PrismaService['$transaction']>[0]>[0],
+    paymentIntentId: string,
+  ) {
+    const order = await tx.order.findFirst({
+      where: { stripePaymentIntentId: paymentIntentId },
+      include: { items: true },
+    });
+    if (!order || order.status === 'cancelled') {
+      return [];
+    }
+
+    await tx.order.update({
+      where: { id: order.id },
+      data: { status: 'cancelled' },
+    });
+
+    const seatIds = order.items.map((item) => item.seatId);
+    await tx.seatInventory.updateMany({
+      where: {
+        eventId: order.eventId,
+        seatId: { in: seatIds },
+      },
+      data: {
+        status: 'available',
+        heldBy: null,
+        heldUntil: null,
+        reservedOrderId: null,
+        version: { increment: 1 },
+      },
+    });
+
+    return seatIds.map((seatId) => ({
+      eventId: order.eventId,
+      seatId,
+      status: SeatStatus.AVAILABLE,
+    }));
   }
 }
