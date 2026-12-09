@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  Post,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { InventoryService } from './inventory.service';
 import { initInventorySchema } from '@ticketing/shared';
 
@@ -26,17 +34,19 @@ export class SeatHoldController {
   hold(
     @Param('eventId') eventId: string,
     @Param('seatId') seatId: string,
-    @Body() body: { userId: string },
+    @Headers('x-user-id') userId?: string,
   ) {
-    return this.inventoryService.holdSeat(eventId, seatId, body.userId);
+    if (!userId) throw new UnauthorizedException('Not authenticated');
+    return this.inventoryService.holdSeat(eventId, seatId, userId);
   }
 
   @Post(':seatId/release')
   release(
     @Param('eventId') eventId: string,
     @Param('seatId') seatId: string,
-    @Body() body: { userId: string },
+    @Headers('x-user-id') userId?: string,
   ) {
-    return this.inventoryService.releaseSeat(eventId, seatId, body.userId);
+    if (!userId) throw new UnauthorizedException('Not authenticated');
+    return this.inventoryService.releaseSeat(eventId, seatId, userId);
   }
 }

@@ -8,6 +8,7 @@ import { Reflector } from '@nestjs/core';
 import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import { firstValueFrom } from 'rxjs';
+import { signInternalHeaders } from '@ticketing/shared/server';
 import { IS_PUBLIC_KEY } from './public.decorator';
 
 @Injectable()
@@ -35,7 +36,10 @@ export class AuthGuard implements CanActivate {
     try {
       const { data } = await firstValueFrom(
         this.http.get(`${authUrl}/auth/verify`, {
-          headers: { Authorization: authHeader },
+          headers: {
+            Authorization: authHeader,
+            ...signInternalHeaders({ method: 'GET', path: '/auth/verify' }),
+          },
         }),
       );
       request.user = data;

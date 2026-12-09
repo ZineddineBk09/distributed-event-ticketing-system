@@ -3,6 +3,7 @@ import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import { firstValueFrom } from 'rxjs';
 import { AxiosRequestConfig } from 'axios';
+import { signInternalHeaders } from '@ticketing/shared/server';
 
 @Injectable()
 export class ProxyService {
@@ -27,14 +28,24 @@ export class ProxyService {
       order: this.config.get('ORDER_SERVICE_URL', 'http://localhost:3003'),
     };
 
-    const headers: Record<string, string> = { ...options.headers };
-    if (options.user) {
-      headers['x-user-id'] = options.user.id;
-      headers['x-user-role'] = options.user.role;
-      if (options.user.stripeCustomerId) {
-        headers['x-stripe-customer-id'] = options.user.stripeCustomerId;
+    const headers: Record<string, string> = {};
+    if (options.headers) {
+      for (const [k, v] of Object.entries(options.headers)) {
+        const lower = k.toLowerCase();
+        if (!lower.startsWith('x-user-') && !lower.startsWith('x-internal-') && lower !== 'x-stripe-customer-id') {
+          headers[k] = v;
+        }
       }
     }
+
+    const internalHeaders = signInternalHeaders({
+      method,
+      path,
+      userId: options.user?.id,
+      userRole: options.user?.role,
+      stripeCustomerId: options.user?.stripeCustomerId,
+    });
+    Object.assign(headers, internalHeaders);
 
     const config: AxiosRequestConfig = {
       method: method as AxiosRequestConfig['method'],

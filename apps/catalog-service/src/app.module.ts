@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
 import { MongooseModule } from '@nestjs/mongoose';
 import { EventsModule } from './events/events.module';
+import { InternalAuthGuard } from './events/internal-auth.guard';
 
 @Module({
   imports: [
@@ -15,5 +17,6 @@ import { EventsModule } from './events/events.module';
     }),
     EventsModule,
   ],
+  providers: [{ provide: APP_GUARD, useClass: InternalAuthGuard }],
 })
 export class AppModule {}

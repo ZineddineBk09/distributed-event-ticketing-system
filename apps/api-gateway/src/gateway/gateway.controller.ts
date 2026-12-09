@@ -107,8 +107,15 @@ export class GatewayController {
     return this.send(res, await this.proxy.forward('catalog', 'GET', `/events/${id}`));
   }
 
+  private assertOrganizerRole(user?: { role: string }) {
+    if (user?.role !== 'organizer' && user?.role !== 'admin') {
+      throw new ForbiddenException('Organizer or admin access required');
+    }
+  }
+
   @Get('organizer/events')
   async organizerEvents(@Req() req: AuthedRequest, @Res() res: Response) {
+    this.assertOrganizerRole(req.user);
     return this.send(
       res,
       await this.proxy.forward('catalog', 'GET', '/organizer/events', { user: req.user }),
@@ -117,6 +124,7 @@ export class GatewayController {
 
   @Post('organizer/events')
   async createEvent(@Req() req: AuthedRequest, @Body() body: unknown, @Res() res: Response) {
+    this.assertOrganizerRole(req.user);
     return this.send(
       res,
       await this.proxy.forward('catalog', 'POST', '/organizer/events', { body, user: req.user }),
@@ -130,6 +138,7 @@ export class GatewayController {
     @Body() body: unknown,
     @Res() res: Response,
   ) {
+    this.assertOrganizerRole(req.user);
     return this.send(
       res,
       await this.proxy.forward('catalog', 'PATCH', `/organizer/events/${id}`, {
@@ -146,6 +155,7 @@ export class GatewayController {
     @Body() body: unknown,
     @Res() res: Response,
   ) {
+    this.assertOrganizerRole(req.user);
     return this.send(
       res,
       await this.proxy.forward('catalog', 'PATCH', `/organizer/events/${id}/seat-map`, {
@@ -157,6 +167,7 @@ export class GatewayController {
 
   @Post('events/:id/publish')
   async publishEvent(@Req() req: AuthedRequest, @Param('id') id: string, @Res() res: Response) {
+    this.assertOrganizerRole(req.user);
     return this.send(
       res,
       await this.proxy.forward('catalog', 'POST', `/events/${id}/publish`, { user: req.user }),
@@ -165,6 +176,7 @@ export class GatewayController {
 
   @Post('events/:id/archive')
   async archiveEvent(@Req() req: AuthedRequest, @Param('id') id: string, @Res() res: Response) {
+    this.assertOrganizerRole(req.user);
     return this.send(
       res,
       await this.proxy.forward('catalog', 'POST', `/events/${id}/archive`, { user: req.user }),
@@ -191,7 +203,6 @@ export class GatewayController {
     return this.send(
       res,
       await this.proxy.forward('order', 'POST', `/events/${eventId}/seats/${seatId}/hold`, {
-        body: { userId: req.user!.id },
         user: req.user,
       }),
     );
@@ -207,7 +218,6 @@ export class GatewayController {
     return this.send(
       res,
       await this.proxy.forward('order', 'POST', `/events/${eventId}/seats/${seatId}/release`, {
-        body: { userId: req.user!.id },
         user: req.user,
       }),
     );

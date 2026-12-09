@@ -13,6 +13,7 @@ import { SeatStatus } from '@ticketing/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { StripeService } from './stripe.service';
 import { SeatEventsService } from '../events/seat-events.service';
+import { SkipInternalAuth } from '../auth/internal-auth.guard';
 
 @Controller('stripe')
 export class StripeWebhookController {
@@ -24,6 +25,7 @@ export class StripeWebhookController {
     private seatEvents: SeatEventsService,
   ) {}
 
+  @SkipInternalAuth()
   @Post('webhook')
   async handleWebhook(
     @Req() req: RawBodyRequest<Request>,
