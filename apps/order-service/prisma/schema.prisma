@@ -11,6 +11,7 @@ datasource db {
 enum SeatStatus {
   available
   held
+  reserved
   sold
 }
 
@@ -30,20 +31,23 @@ enum CheckoutJobStatus {
 }
 
 model SeatInventory {
-  id         String     @id @default(uuid())
-  eventId    String     @map("event_id")
-  seatId     String     @map("seat_id")
-  label      String
-  price      Decimal    @db.Decimal(10, 2)
-  status     SeatStatus @default(available)
-  heldBy     String?    @map("held_by")
-  heldUntil  DateTime?  @map("held_until")
-  version    Int        @default(0)
-  createdAt  DateTime   @default(now()) @map("created_at")
-  updatedAt  DateTime   @updatedAt @map("updated_at")
+  id              String     @id @default(uuid())
+  eventId         String     @map("event_id")
+  seatId          String     @map("seat_id")
+  label           String
+  price           Decimal    @db.Decimal(10, 2)
+  status          SeatStatus @default(available)
+  heldBy          String?    @map("held_by")
+  heldUntil       DateTime?  @map("held_until")
+  reservedOrderId String?    @map("reserved_order_id")
+  version         Int        @default(0)
+  createdAt       DateTime   @default(now()) @map("created_at")
+  updatedAt       DateTime   @updatedAt @map("updated_at")
 
   @@unique([eventId, seatId])
   @@index([eventId])
+  @@index([status, heldUntil])
+  @@index([reservedOrderId])
   @@map("seat_inventory")
 }
 
@@ -53,13 +57,15 @@ model Order {
   eventId               String      @map("event_id")
   status                OrderStatus @default(pending)
   total                 Decimal     @db.Decimal(10, 2)
-  stripePaymentIntentId String?     @map("stripe_payment_intent_id")
+  stripePaymentIntentId String?     @unique @map("stripe_payment_intent_id")
+  expiresAt             DateTime?   @map("expires_at")
   createdAt             DateTime    @default(now()) @map("created_at")
   updatedAt             DateTime    @updatedAt @map("updated_at")
   items                 OrderItem[]
 
   @@index([userId])
   @@index([eventId])
+  @@index([status, expiresAt])
   @@map("orders")
 }
 

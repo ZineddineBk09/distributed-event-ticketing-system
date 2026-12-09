@@ -51,8 +51,8 @@ export class InventoryService {
       where: { eventId_seatId: { eventId, seatId } },
     });
     if (!seat) throw new NotFoundException('Seat not found');
-    if (seat.status === 'sold') {
-      throw new ConflictException('Seat already sold');
+    if (seat.status === 'sold' || seat.status === 'reserved') {
+      throw new ConflictException(`Seat already ${seat.status}`);
     }
 
     const ttl = this.config.get<number>('SEAT_HOLD_TTL', 600);
@@ -100,8 +100,8 @@ export class InventoryService {
       where: { eventId_seatId: { eventId, seatId } },
     });
     if (!seat) throw new NotFoundException('Seat not found');
-    if (seat.status === 'sold') {
-      throw new ConflictException('Cannot release sold seat');
+    if (seat.status === 'sold' || seat.status === 'reserved') {
+      throw new ConflictException(`Cannot release ${seat.status} seat`);
     }
 
     const key = this.redis.seatKey(eventId, seatId);

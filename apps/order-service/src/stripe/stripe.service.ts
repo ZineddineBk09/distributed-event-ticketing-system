@@ -18,6 +18,7 @@ export class StripeService {
     orderId: string;
     userId: string;
     stripeCustomerId?: string;
+    idempotencyKey?: string;
   }) {
     if (!this.stripe) {
       return {
@@ -26,18 +27,30 @@ export class StripeService {
       };
     }
 
-    const intent = await this.stripe.paymentIntents.create({
-      amount: params.amount,
-      currency: 'usd',
-      customer: params.stripeCustomerId,
-      metadata: { orderId: params.orderId, userId: params.userId },
-      automatic_payment_methods: { enabled: true },
-    });
+    const intent = await this.stripe.paymentIntents.create(
+      {
+        amount: params.amount,
+        currency: 'usd',
+        customer: params.stripeCustomerId,
+        metadata: { orderId: params.orderId, userId: params.userId },
+        automatic_payment_methods: { enabled: true },
+      },
+      params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined,
+    );
 
     return {
       paymentIntentId: intent.id,
       clientSecret: intent.client_secret!,
     };
+  }
+
+  async cancelPaymentIntent(paymentIntentId: string): Promise<void> {
+    if (!this.stripe || paymentIntentId.startsWith('pi_mock_')) return;
+    try {
+      await this.stripe.paymentIntents.cancel(paymentIntentId);
+    } catch {
+      // Best-effort cancellation (intent may already be canceled or succeeded)
+    }
   }
 
   constructWebhookEvent(payload: Buffer, signature: string) {

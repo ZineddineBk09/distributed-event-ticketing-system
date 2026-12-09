@@ -124,7 +124,7 @@ export interface SeatInventory {
   seatId: string;
   label: string;
   price: string;
-  status: 'available' | 'held' | 'sold';
+  status: 'available' | 'held' | 'reserved' | 'sold';
   heldBy?: string | null;
   heldUntil?: string | null;
 }

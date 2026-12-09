@@ -61,6 +61,7 @@ export function SeatMap({ event, seats, userId, onSeatClick, onSeatsUpdate }: Se
       const inv = seatStatusMap.get(seatId);
       if (!inv) return 'bg-zinc-600';
       if (inv.status === 'sold') return 'bg-red-600 cursor-not-allowed';
+      if (inv.status === 'reserved') return 'bg-amber-700 cursor-not-allowed';
       if (inv.status === 'held') {
         if (inv.heldBy === userId) return 'bg-yellow-500 hover:bg-yellow-400';
         return 'bg-orange-600 cursor-not-allowed';
@@ -102,7 +103,11 @@ export function SeatMap({ event, seats, userId, onSeatClick, onSeatsUpdate }: Se
               <button
                 key={seat.id}
                 title={`${seat.sectionName} ${seat.rowLabel}${seat.label} — $${seat.price}`}
-                disabled={status === 'sold' || (status === 'held' && inv?.heldBy !== userId)}
+                disabled={
+                  status === 'sold' ||
+                  status === 'reserved' ||
+                  (status === 'held' && inv?.heldBy !== userId)
+                }
                 onClick={() => onSeatClick(seat.id, status)}
                 className={clsx(
                   'absolute w-7 h-7 rounded text-[10px] font-medium text-white transition transform hover:scale-110',

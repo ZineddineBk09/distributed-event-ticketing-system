@@ -32,15 +32,37 @@ export class CheckoutProcessor extends WorkerHost {
   }
 
   async process(job: Job<CheckoutJobData>) {
-    const { jobId, userId, eventId, seatIds, stripeCustomerId } = job.data;
+    const { jobId, userId, eventId, stripeCustomerId } = job.data;
+    const uniqueSeatIds = [...new Set(job.data.seatIds)].sort();
 
     await this.prisma.checkoutJob.update({
       where: { id: jobId },
       data: { status: 'processing' },
     });
 
+    const reservationTtlSeconds = Number(this.config.get('PAYMENT_RESERVATION_TTL', 900)) || 900;
+    let createdOrderId: string | null = null;
+    let reservedSeatIds: string[] = [];
+
     try {
       const result = await this.prisma.$transaction(async (tx) => {
+        const existingJob = await tx.checkoutJob.findUnique({ where: { id: jobId } });
+        if (existingJob?.orderId) {
+          const existingOrder = await tx.order.findUnique({
+            where: { id: existingJob.orderId },
+            include: { items: true },
+          });
+          if (existingOrder && existingOrder.status === 'awaiting_payment') {
+            return {
+              order: existingOrder,
+              totalCents: Math.round(Number(existingOrder.total) * 100),
+              expiresAt: existingOrder.expiresAt ?? new Date(Date.now() + reservationTtlSeconds * 1000),
+              newlyReserved: false,
+            };
+          }
+          throw new Error('Order is no longer awaiting payment');
+        }
+
         const seats = await tx.$queryRaw<
           Array<{
             id: string;
@@ -49,25 +71,31 @@ export class CheckoutProcessor extends WorkerHost {
             price: unknown;
             status: string;
             held_by: string | null;
+            held_until: Date | null;
           }>
         >`
-          SELECT id, seat_id, label, price, status, held_by
+          SELECT id, seat_id, label, price, status, held_by, held_until
           FROM seat_inventory
           WHERE event_id = ${eventId}
-            AND seat_id = ANY(${seatIds}::text[])
+            AND seat_id = ANY(${uniqueSeatIds}::text[])
+          ORDER BY seat_id ASC
           FOR UPDATE
         `;
 
-        if (seats.length !== seatIds.length) {
+        if (seats.length !== uniqueSeatIds.length) {
           throw new Error('One or more seats not found');
         }
 
+        const now = new Date();
         for (const seat of seats) {
-          if (seat.status === 'sold') {
-            throw new Error(`Seat ${seat.seat_id} is already sold`);
+          if (seat.status === 'sold' || seat.status === 'reserved') {
+            throw new Error(`Seat ${seat.seat_id} is no longer available`);
           }
           if (seat.status !== 'held' || seat.held_by !== userId) {
             throw new Error(`Seat ${seat.seat_id} is not held by you`);
+          }
+          if (seat.held_until && seat.held_until < now) {
+            throw new Error(`Seat ${seat.seat_id} hold expired`);
           }
 
           const key = this.redis.seatKey(eventId, seat.seat_id);
@@ -77,7 +105,9 @@ export class CheckoutProcessor extends WorkerHost {
           }
         }
 
-        const total = seats.reduce((sum, s) => sum + Number(s.price), 0);
+        const totalCents = seats.reduce((sum, s) => sum + Math.round(Number(s.price) * 100), 0);
+        const total = totalCents / 100;
+        const expiresAt = new Date(Date.now() + reservationTtlSeconds * 1000);
 
         const order = await tx.order.create({
           data: {
@@ -85,6 +115,7 @@ export class CheckoutProcessor extends WorkerHost {
             eventId,
             status: 'awaiting_payment',
             total,
+            expiresAt,
             items: {
               create: seats.map((s) => ({
                 seatId: s.seat_id,
@@ -97,27 +128,46 @@ export class CheckoutProcessor extends WorkerHost {
         });
 
         await tx.seatInventory.updateMany({
-          where: { eventId, seatId: { in: seatIds } },
-          data: { status: 'sold', heldBy: null, heldUntil: null },
+          where: { eventId, seatId: { in: uniqueSeatIds } },
+          data: {
+            status: 'reserved',
+            reservedOrderId: order.id,
+            heldBy: userId,
+            heldUntil: expiresAt,
+            version: { increment: 1 },
+          },
         });
 
-        return { order, total, seats };
+        await tx.checkoutJob.update({
+          where: { id: jobId },
+          data: { orderId: order.id },
+        });
+
+        return { order, totalCents, expiresAt, newlyReserved: true };
       });
 
-      for (const seatId of seatIds) {
-        await this.redis.client.del(this.redis.seatKey(eventId, seatId));
-        await this.seatEvents.publishSeatUpdate({
-          eventId,
-          seatId,
-          status: SeatStatus.SOLD,
-        });
+      createdOrderId = result.order.id;
+      reservedSeatIds = result.order.items.map((item) => item.seatId);
+
+      if (result.newlyReserved) {
+        for (const seatId of reservedSeatIds) {
+          await this.redis.client.del(this.redis.seatKey(eventId, seatId));
+          await this.seatEvents.publishSeatUpdate({
+            eventId,
+            seatId,
+            status: SeatStatus.RESERVED,
+            heldBy: userId,
+            heldUntil: result.expiresAt.toISOString(),
+          });
+        }
       }
 
       const payment = await this.stripeService.createPaymentIntent({
-        amount: Math.round(Number(result.total) * 100),
+        amount: result.totalCents,
         orderId: result.order.id,
         userId,
         stripeCustomerId,
+        idempotencyKey: `pi_order_${result.order.id}`,
       });
 
       await this.prisma.order.update({
@@ -137,12 +187,65 @@ export class CheckoutProcessor extends WorkerHost {
       return { orderId: result.order.id, clientSecret: payment.clientSecret };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Checkout failed';
-      this.logger.error(`Checkout job ${jobId} failed: ${message}`);
+      const maxAttempts = job.opts.attempts ?? 1;
+      const isFinalAttempt = job.attemptsMade + 1 >= maxAttempts;
+
+      if (!isFinalAttempt) {
+        this.logger.warn(
+          `Checkout job ${jobId} attempt ${job.attemptsMade + 1}/${maxAttempts} failed: ${message}`,
+        );
+        throw error;
+      }
+
+      this.logger.error(`Checkout job ${jobId} permanently failed: ${message}`);
+
+      if (createdOrderId) {
+        await this.compensateFailedCheckout(createdOrderId, eventId, reservedSeatIds);
+      }
+
       await this.prisma.checkoutJob.update({
         where: { id: jobId },
         data: { status: 'failed', errorMessage: message },
       });
       throw error;
+    }
+  }
+
+  private async compensateFailedCheckout(orderId: string, eventId: string, seatIds: string[]) {
+    const released = await this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findUnique({ where: { id: orderId } });
+      if (!order || order.status !== 'awaiting_payment') return [];
+
+      await tx.order.update({
+        where: { id: orderId },
+        data: { status: 'failed' },
+      });
+
+      await tx.seatInventory.updateMany({
+        where: {
+          eventId,
+          seatId: { in: seatIds },
+          reservedOrderId: orderId,
+          status: 'reserved',
+        },
+        data: {
+          status: 'available',
+          heldBy: null,
+          heldUntil: null,
+          reservedOrderId: null,
+          version: { increment: 1 },
+        },
+      });
+
+      return seatIds;
+    });
+
+    for (const seatId of released) {
+      await this.seatEvents.publishSeatUpdate({
+        eventId,
+        seatId,
+        status: SeatStatus.AVAILABLE,
+      });
     }
   }
 }
