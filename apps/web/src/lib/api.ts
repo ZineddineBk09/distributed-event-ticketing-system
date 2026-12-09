@@ -179,6 +179,7 @@ export interface SeatInventory {
   price: string;
   status: 'available' | 'held' | 'reserved' | 'sold';
   heldBy?: string | null;
+  isHeldByMe?: boolean;
   heldUntil?: string | null;
 }
 

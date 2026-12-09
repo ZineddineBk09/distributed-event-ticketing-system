@@ -16,6 +16,7 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
+import { verifyJwtHs256 } from '@ticketing/shared/server';
 import { ProxyService } from '../proxy/proxy.service';
 import { AuthGuard } from '../auth/auth.guard';
 import { Public } from '../auth/public.decorator';
@@ -216,10 +217,23 @@ export class GatewayController {
 
   @Public()
   @Get('events/:eventId/seats')
-  async getSeats(@Param('eventId') eventId: string, @Res() res: Response) {
+  async getSeats(
+    @Param('eventId') eventId: string,
+    @Headers('authorization') authHeader: string | undefined,
+    @Res() res: Response,
+  ) {
+    let optionalUser: { id: string; role: string } | undefined;
+    if (authHeader?.startsWith('Bearer ') && process.env.JWT_SECRET) {
+      const payload = verifyJwtHs256(authHeader.slice(7), process.env.JWT_SECRET);
+      if (payload?.sub) {
+        optionalUser = { id: payload.sub, role: String(payload.role ?? 'buyer') };
+      }
+    }
     return this.send(
       res,
-      await this.proxy.forward('order', 'GET', `/inventory/events/${eventId}/seats`),
+      await this.proxy.forward('order', 'GET', `/inventory/events/${eventId}/seats`, {
+        user: optionalUser,
+      }),
     );
   }
 

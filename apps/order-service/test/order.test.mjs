@@ -4,6 +4,7 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { InventoryService } from '../dist/inventory/inventory.service.js';
 import { CheckoutProcessor } from '../dist/checkout/checkout.processor.js';
 import { StripeWebhookController } from '../dist/stripe/stripe.webhook.controller.js';
+import { SeatsGateway } from '../dist/websocket/seats.gateway.js';
 
 test('InventoryService.holdSeat handles string SEAT_HOLD_TTL and rejects sold/reserved/held seats', async () => {
   const published = [];
@@ -244,4 +245,69 @@ test('StripeWebhookController rejects missing rawBody/signature and confirms sea
   assert.equal(orderUpdates[0].status, 'confirmed');
   assert.equal(seatUpdates[0].status, 'sold');
   assert.equal(published[0].status, 'sold');
+});
+
+test('InventoryService.getEventSeats masks heldBy for other users and SeatsGateway masks room broadcasts', async () => {
+  const prisma = {
+    seatInventory: {
+      findMany: async () => [
+        {
+          id: '1',
+          eventId: 'e1',
+          seatId: 's1',
+          label: 'A1',
+          price: '50.00',
+          status: 'held',
+          heldBy: 'user-secret-1',
+          heldUntil: new Date(Date.now() + 60_000),
+        },
+        {
+          id: '2',
+          eventId: 'e1',
+          seatId: 's2',
+          label: 'A2',
+          price: '50.00',
+          status: 'held',
+          heldBy: 'user-secret-2',
+          heldUntil: new Date(Date.now() - 10_000),
+        },
+      ],
+    },
+  };
+
+  const svc = new InventoryService(
+    prisma,
+    { seatKey: () => '', client: {} },
+    { publishSeatUpdate: async () => {} },
+    { get: (_k, d) => d },
+  );
+
+  const anonSeats = await svc.getEventSeats('e1');
+  assert.equal(anonSeats[0].heldBy, null);
+  assert.equal(anonSeats[0].isHeldByMe, false);
+  assert.equal(anonSeats[1].status, 'available');
+
+  const ownerSeats = await svc.getEventSeats('e1', 'user-secret-1');
+  assert.equal(ownerSeats[0].heldBy, 'user-secret-1');
+  assert.equal(ownerSeats[0].isHeldByMe, true);
+
+  const emissions = [];
+  const gateway = new SeatsGateway();
+  gateway.server = {
+    to: (room) => ({
+      emit: (evt, payload) => emissions.push({ room, evt, payload }),
+    }),
+  };
+
+  gateway.broadcastSeatUpdate({
+    eventId: 'e1',
+    seatId: 's1',
+    status: 'held',
+    heldBy: 'user-secret-1',
+  });
+
+  const publicMsg = emissions.find((e) => e.room === 'event:e1');
+  const privateMsg = emissions.find((e) => e.room === 'user:user-secret-1');
+  assert.equal('heldBy' in publicMsg.payload, false);
+  assert.equal(privateMsg.payload.isHeldByMe, true);
 });

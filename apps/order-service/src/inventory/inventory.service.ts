@@ -83,7 +83,7 @@ export class InventoryService {
     return { message: 'Inventory initialized', count: seats.length };
   }
 
-  async getEventSeats(eventId: string) {
+  async getEventSeats(eventId: string, viewerUserId?: string) {
     const now = new Date();
     const seats = await this.prisma.seatInventory.findMany({
       where: { eventId },
@@ -91,15 +91,23 @@ export class InventoryService {
     });
 
     return seats.map((seat) => {
-      if (seat.status === 'held' && seat.heldUntil && seat.heldUntil < now) {
-        return {
-          ...seat,
-          status: 'available' as const,
-          heldBy: null,
-          heldUntil: null,
-        };
-      }
-      return seat;
+      const isExpiredHold = seat.status === 'held' && seat.heldUntil && seat.heldUntil < now;
+      const effectiveStatus = isExpiredHold ? ('available' as const) : seat.status;
+      const isHeldByMe = Boolean(
+        viewerUserId && !isExpiredHold && seat.heldBy && seat.heldBy === viewerUserId,
+      );
+
+      return {
+        id: seat.id,
+        eventId: seat.eventId,
+        seatId: seat.seatId,
+        label: seat.label,
+        price: seat.price,
+        status: effectiveStatus,
+        heldBy: isHeldByMe ? seat.heldBy : null,
+        isHeldByMe,
+        heldUntil: isExpiredHold ? null : seat.heldUntil,
+      };
     });
   }
 

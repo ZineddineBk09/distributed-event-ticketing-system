@@ -10,10 +10,11 @@ import { Button, Card, Input } from '@/components/ui';
 export default function LoginPage() {
   const router = useRouter();
   const setAuth = useAuthStore((s) => s.setAuth);
-  const [email, setEmail] = useState('buyer@ticketing.dev');
-  const [password, setPassword] = useState('password123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const showDemoHint = process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -53,9 +54,11 @@ export default function LoginPage() {
             {loading ? 'Signing in...' : 'Sign In'}
           </Button>
         </form>
-        <p className="text-sm text-muted mt-4 text-center">
-          Demo: buyer@ / organizer@ / admin@ticketing.dev — password123
-        </p>
+        {showDemoHint && (
+          <p className="text-sm text-muted mt-4 text-center">
+            Demo: buyer@ / organizer@ / admin@ticketing.dev — password123
+          </p>
+        )}
         <p className="text-sm text-center mt-2">
           <Link href="/register" className="text-accent hover:underline">
             Create account

@@ -5,6 +5,7 @@ import { io, Socket } from 'socket.io-client';
 import clsx from 'clsx';
 import { WS_URL } from '@/lib/config';
 import type { EventDetail, SeatInventory } from '@/lib/api';
+import { useAuthStore } from '@/lib/store';
 import { SeatStatus } from '@ticketing/shared';
 
 interface SeatMapProps {
@@ -17,13 +18,17 @@ interface SeatMapProps {
 
 export function SeatMap({ event, seats, userId, onSeatClick, onSeatsUpdate }: SeatMapProps) {
   const [localSeats, setLocalSeats] = useState<Map<string, SeatInventory>>(new Map());
+  const accessToken = useAuthStore((s) => s.accessToken);
 
   useEffect(() => {
     setLocalSeats(new Map(seats.map((s) => [s.seatId, s])));
   }, [seats]);
 
   useEffect(() => {
-    const socket: Socket = io(WS_URL, { transports: ['websocket'] });
+    const socket: Socket = io(WS_URL, {
+      transports: ['websocket'],
+      auth: accessToken ? { token: accessToken } : undefined,
+    });
     socket.emit('join-event', { eventId: event._id });
 
     socket.on('seat:update', (update: {
@@ -31,16 +36,19 @@ export function SeatMap({ event, seats, userId, onSeatClick, onSeatsUpdate }: Se
       seatId: string;
       status: SeatStatus;
       heldBy?: string;
+      isHeldByMe?: boolean;
       heldUntil?: string;
     }) => {
       setLocalSeats((prev) => {
         const next = new Map(prev);
         const existing = next.get(update.seatId);
         if (existing) {
+          const isMine = Boolean(update.isHeldByMe || (userId && update.heldBy === userId));
           next.set(update.seatId, {
             ...existing,
             status: update.status as SeatInventory['status'],
-            heldBy: update.heldBy ?? null,
+            heldBy: isMine ? (update.heldBy ?? userId ?? null) : null,
+            isHeldByMe: isMine,
             heldUntil: update.heldUntil ?? null,
           });
         }
@@ -52,7 +60,7 @@ export function SeatMap({ event, seats, userId, onSeatClick, onSeatsUpdate }: Se
       socket.emit('leave-event', { eventId: event._id });
       socket.disconnect();
     };
-  }, [event._id]);
+  }, [event._id, accessToken, userId]);
 
   const seatStatusMap = useMemo(() => localSeats, [localSeats]);
 
@@ -63,7 +71,7 @@ export function SeatMap({ event, seats, userId, onSeatClick, onSeatsUpdate }: Se
       if (inv.status === 'sold') return 'bg-red-600 cursor-not-allowed';
       if (inv.status === 'reserved') return 'bg-amber-700 cursor-not-allowed';
       if (inv.status === 'held') {
-        if (inv.heldBy === userId) return 'bg-yellow-500 hover:bg-yellow-400';
+        if (inv.isHeldByMe || inv.heldBy === userId) return 'bg-yellow-500 hover:bg-yellow-400';
         return 'bg-orange-600 cursor-not-allowed';
       }
       return 'bg-emerald-600 hover:bg-emerald-500 cursor-pointer';
@@ -106,7 +114,7 @@ export function SeatMap({ event, seats, userId, onSeatClick, onSeatsUpdate }: Se
                 disabled={
                   status === 'sold' ||
                   status === 'reserved' ||
-                  (status === 'held' && inv?.heldBy !== userId)
+                  (status === 'held' && !inv?.isHeldByMe && inv?.heldBy !== userId)
                 }
                 onClick={() => onSeatClick(seat.id, status)}
                 className={clsx(

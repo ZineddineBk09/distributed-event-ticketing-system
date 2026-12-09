@@ -21,8 +21,11 @@ export class InventoryController {
   }
 
   @Get('events/:eventId/seats')
-  getSeats(@Param('eventId') eventId: string) {
-    return this.inventoryService.getEventSeats(eventId);
+  getSeats(
+    @Param('eventId') eventId: string,
+    @Headers('x-user-id') viewerUserId?: string,
+  ) {
+    return this.inventoryService.getEventSeats(eventId, viewerUserId);
   }
 }
 
