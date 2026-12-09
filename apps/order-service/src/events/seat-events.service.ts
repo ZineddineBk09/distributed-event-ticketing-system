@@ -29,6 +29,9 @@ export class SeatEventsService {
     heldBy?: string;
     heldUntil?: string;
   }) {
+    if (typeof this.redis.client?.del === 'function') {
+      await this.redis.client.del(`seatmap:snapshot:${update.eventId}`);
+    }
     await this.redis.pub.publish('seat-events', JSON.stringify(update));
   }
 }

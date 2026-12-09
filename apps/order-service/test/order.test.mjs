@@ -345,3 +345,44 @@ test('SeatEventsService broadcasts exactly once via Redis pub/sub without duplic
   assert.equal(publishedPayloads.length, 1);
   assert.equal(broadcastCalls, 1);
 });
+
+test('InventoryService.getEventSeats serves warm Redis snapshot without hitting DB', async () => {
+  let dbCalls = 0;
+  const cachedSeats = [
+    {
+      id: '1',
+      eventId: 'e1',
+      seatId: 's1',
+      label: 'A1',
+      price: '50.00',
+      status: 'held',
+      heldBy: 'u-1',
+      heldUntil: new Date(Date.now() + 60_000).toISOString(),
+    },
+  ];
+  const prisma = {
+    seatInventory: {
+      findMany: async () => {
+        dbCalls++;
+        return [];
+      },
+    },
+  };
+  const redis = {
+    seatKey: () => '',
+    client: {
+      get: async () => JSON.stringify(cachedSeats),
+      set: async () => 'OK',
+    },
+  };
+  const svc = new InventoryService(
+    prisma,
+    redis,
+    { publishSeatUpdate: async () => {} },
+    { get: (_k, d) => d },
+  );
+
+  const seats = await svc.getEventSeats('e1', 'u-1');
+  assert.equal(dbCalls, 0);
+  assert.equal(seats[0].isHeldByMe, true);
+});

@@ -117,14 +117,53 @@ export class InventoryService {
   }
 
   async getEventSeats(eventId: string, viewerUserId?: string) {
-    const now = new Date();
-    const seats = await this.prisma.seatInventory.findMany({
-      where: { eventId },
-      orderBy: { label: 'asc' },
-    });
+    const cacheKey = `seatmap:snapshot:${eventId}`;
+    let seats: Array<{
+      id: string;
+      eventId: string;
+      seatId: string;
+      label: string;
+      price: unknown;
+      status: 'available' | 'held' | 'reserved' | 'sold';
+      heldBy: string | null;
+      heldUntil: string | Date | null;
+    }> | null = null;
 
+    if (typeof this.redis.client?.get === 'function') {
+      const cached = await this.redis.client.get(cacheKey);
+      if (cached) {
+        try {
+          seats = JSON.parse(cached);
+        } catch {
+          seats = null;
+        }
+      }
+    }
+
+    if (!seats) {
+      const dbSeats = await this.prisma.seatInventory.findMany({
+        where: { eventId },
+        orderBy: { label: 'asc' },
+      });
+      seats = dbSeats.map((s) => ({
+        id: s.id,
+        eventId: s.eventId,
+        seatId: s.seatId,
+        label: s.label,
+        price: s.price,
+        status: s.status,
+        heldBy: s.heldBy,
+        heldUntil: s.heldUntil ? s.heldUntil.toISOString() : null,
+      }));
+      if (typeof this.redis.client?.set === 'function') {
+        await this.redis.client.set(cacheKey, JSON.stringify(seats), 'EX', 60);
+      }
+    }
+
+    const now = Date.now();
     return seats.map((seat) => {
-      const isExpiredHold = seat.status === 'held' && seat.heldUntil && seat.heldUntil < now;
+      const heldUntilMs = seat.heldUntil ? new Date(seat.heldUntil).getTime() : null;
+      const isExpiredHold = seat.status === 'held' && heldUntilMs !== null && heldUntilMs < now;
       const effectiveStatus = isExpiredHold ? ('available' as const) : seat.status;
       const isHeldByMe = Boolean(
         viewerUserId && !isExpiredHold && seat.heldBy && seat.heldBy === viewerUserId,
