@@ -2,6 +2,7 @@ import {
   All,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Headers,
   Param,
@@ -71,6 +72,25 @@ export class GatewayController {
       req.user = { ...req.user!, ...(result.data as object) };
     }
     return this.send(res, result);
+  }
+
+  @Patch('admin/users/:id/role')
+  async updateUserRole(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res() res: Response,
+  ) {
+    if (req.user?.role !== 'admin') {
+      throw new ForbiddenException('Admin access required');
+    }
+    return this.send(
+      res,
+      await this.proxy.forward('auth', 'PATCH', `/admin/users/${id}/role`, {
+        body,
+        user: req.user,
+      }),
+    );
   }
 
   @Public()

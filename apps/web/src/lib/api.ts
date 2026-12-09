@@ -43,10 +43,10 @@ export const authApi = {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     }),
-  register: (email: string, password: string, name: string, role?: string) =>
+  register: (email: string, password: string, name: string) =>
     api<AuthResponse>('/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ email, password, name, role }),
+      body: JSON.stringify({ email, password, name }),
     }),
   me: () => api<ApiUser>('/users/me'),
   createStripeCustomer: () =>

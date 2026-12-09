@@ -1,6 +1,22 @@
-import { Body, Controller, Get, Headers, Post, UnauthorizedException } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Headers,
+  Param,
+  Patch,
+  Post,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { AuthService } from './auth.service';
-import { registerSchema, loginSchema, refreshTokenSchema } from '@ticketing/shared';
+import {
+  registerSchema,
+  loginSchema,
+  refreshTokenSchema,
+  updateUserRoleSchema,
+} from '@ticketing/shared';
+import { UserRole as PrismaUserRole } from '../generated/prisma';
 
 @Controller()
 export class AuthController {
@@ -47,5 +63,18 @@ export class AuthController {
     }
     const token = authHeader.slice(7);
     return this.authService.verifyAccessToken(token);
+  }
+
+  @Patch('admin/users/:id/role')
+  updateUserRole(
+    @Headers('x-user-role') callerRole: string | undefined,
+    @Param('id') targetUserId: string,
+    @Body() body: unknown,
+  ) {
+    if (callerRole !== 'admin') {
+      throw new ForbiddenException('Admin access required');
+    }
+    const { role } = updateUserRoleSchema.parse(body);
+    return this.authService.updateUserRole(targetUserId, role as PrismaUserRole);
   }
 }

@@ -29,7 +29,10 @@ export const registerSchema = z.object({
   email: z.string().email(),
   password: z.string().min(8),
   name: z.string().min(1),
-  role: z.nativeEnum(UserRole).optional().default(UserRole.BUYER),
+});
+
+export const updateUserRoleSchema = z.object({
+  role: z.nativeEnum(UserRole),
 });
 
 export const loginSchema = z.object({
@@ -71,6 +74,7 @@ export const initInventorySchema = z.object({
 });
 
 export type RegisterInput = z.infer<typeof registerSchema>;
+export type UpdateUserRoleInput = z.infer<typeof updateUserRoleSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type CreateEventInput = z.infer<typeof createEventSchema>;
 export type UpdateEventInput = z.infer<typeof updateEventSchema>;

@@ -48,14 +48,13 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(input.password, 12);
-    const role = (input.role ?? 'buyer') as PrismaUserRole;
 
     const user = await this.prisma.user.create({
       data: {
         email: input.email,
         passwordHash,
         name: input.name,
-        role,
+        role: PrismaUserRole.buyer,
       },
     });
 
@@ -107,6 +106,19 @@ export class AuthService {
       throw new NotFoundException('User not found');
     }
     return this.toPayload(user);
+  }
+
+  async updateUserRole(targetUserId: string, role: PrismaUserRole): Promise<UserPayload> {
+    const existing = await this.prisma.user.findUnique({ where: { id: targetUserId } });
+    if (!existing) {
+      throw new NotFoundException('User not found');
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: targetUserId },
+      data: { role },
+    });
+    return this.toPayload(updated);
   }
 
   async createStripeCustomer(userId: string): Promise<{ stripeCustomerId: string }> {
