@@ -1,15 +1,18 @@
 'use client';
 
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { eventsApi } from '@/lib/api';
-import { Card } from '@/components/ui';
+import { Button, Card } from '@/components/ui';
 
 export default function HomePage() {
-  const { data: events, isLoading, error } = useQuery({
-    queryKey: ['events'],
-    queryFn: eventsApi.list,
+  const [page, setPage] = useState(1);
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['events', page],
+    queryFn: () => eventsApi.list(page, 12),
   });
+  const events = data?.items;
 
   return (
     <div>
@@ -40,6 +43,24 @@ export default function HomePage() {
           </Link>
         ))}
       </div>
+
+      {data && data.totalPages > 1 && (
+        <div className="flex items-center justify-center gap-3 mt-8">
+          <Button variant="secondary" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+            Previous
+          </Button>
+          <span className="text-sm text-muted">
+            Page {data.page} of {data.totalPages}
+          </span>
+          <Button
+            variant="secondary"
+            disabled={page >= data.totalPages}
+            onClick={() => setPage((p) => p + 1)}
+          >
+            Next
+          </Button>
+        </div>
+      )}
 
       {events?.length === 0 && (
         <Card>

@@ -107,7 +107,8 @@ export const authApi = {
 };
 
 export const eventsApi = {
-  list: () => api<EventSummary[]>('/events'),
+  list: (page = 1, limit = 20) =>
+    api<PaginatedResponse<EventSummary>>(`/events?page=${page}&limit=${limit}`),
   get: (id: string) => api<EventDetail>(`/events/${id}`),
   getSeats: (eventId: string) => api<SeatInventory[]>(`/events/${eventId}/seats`),
   hold: (eventId: string, seatId: string) =>
@@ -131,6 +132,7 @@ export const ordersApi = {
 
 export const organizerApi = {
   list: () => api<EventDetail[]>('/organizer/events'),
+  get: (id: string) => api<EventDetail>(`/organizer/events/${id}`),
   create: (data: { title: string; description: string; venue: string; datetime: string }) =>
     api<EventDetail>('/organizer/events', { method: 'POST', body: JSON.stringify(data) }),
   update: (id: string, data: Partial<{ title: string; description: string; venue: string; datetime: string }>) =>
@@ -143,6 +145,14 @@ export const organizerApi = {
   publish: (id: string) => api<EventDetail>(`/events/${id}/publish`, { method: 'POST' }),
   archive: (id: string) => api<EventDetail>(`/events/${id}/archive`, { method: 'POST' }),
 };
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
 
 export interface EventSummary {
   _id: string;

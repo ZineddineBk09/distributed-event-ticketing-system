@@ -3,7 +3,7 @@
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { eventsApi, organizerApi } from '@/lib/api';
+import { organizerApi } from '@/lib/api';
 import { SeatMapEditor } from '@/components/SeatMapEditor';
 import { Card } from '@/components/ui';
 
@@ -11,8 +11,8 @@ export default function SeatMapEditorPage() {
   const { id } = useParams<{ id: string }>();
 
   const { data: event } = useQuery({
-    queryKey: ['event', id],
-    queryFn: () => eventsApi.get(id),
+    queryKey: ['organizer-event', id],
+    queryFn: () => organizerApi.get(id),
   });
 
   if (!event) return <p className="text-muted">Loading...</p>;

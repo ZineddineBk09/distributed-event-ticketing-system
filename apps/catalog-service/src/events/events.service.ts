@@ -5,7 +5,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import { firstValueFrom } from 'rxjs';
@@ -27,21 +27,55 @@ export class EventsService {
     private config: ConfigService,
   ) {}
 
-  async findPublished() {
-    return this.eventModel
-      .find({ status: EventStatus.PUBLISHED })
-      .sort({ datetime: 1 })
-      .lean();
+  async findPublished(page = 1, limit = 20) {
+    const safePage = Math.max(1, Math.floor(page) || 1);
+    const safeLimit = Math.min(100, Math.max(1, Math.floor(limit) || 20));
+    const skip = (safePage - 1) * safeLimit;
+
+    const [items, total] = await Promise.all([
+      this.eventModel
+        .find({ status: EventStatus.PUBLISHED })
+        .select('-seatMap')
+        .sort({ datetime: 1 })
+        .skip(skip)
+        .limit(safeLimit)
+        .lean(),
+      this.eventModel.countDocuments({ status: EventStatus.PUBLISHED }),
+    ]);
+
+    return {
+      items,
+      page: safePage,
+      limit: safeLimit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+    };
   }
 
-  async findById(id: string) {
+  async findById(id: string, viewer?: { userId: string; role: string }) {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException('Invalid event ID');
+    }
     const event = await this.eventModel.findById(id).lean();
     if (!event) throw new NotFoundException('Event not found');
+
+    if (event.status !== EventStatus.PUBLISHED) {
+      const canView =
+        viewer && (viewer.role === 'admin' || viewer.userId === event.organizerId);
+      if (!canView) {
+        throw new NotFoundException('Event not found');
+      }
+    }
+
     return event;
   }
 
   async findByOrganizer(organizerId: string) {
-    return this.eventModel.find({ organizerId }).sort({ createdAt: -1 }).lean();
+    return this.eventModel
+      .find({ organizerId })
+      .select('-seatMap')
+      .sort({ createdAt: -1 })
+      .lean();
   }
 
   async create(organizerId: string, input: CreateEventInput) {

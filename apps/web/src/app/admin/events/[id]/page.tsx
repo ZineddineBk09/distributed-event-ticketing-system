@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { eventsApi, organizerApi } from '@/lib/api';
+import { organizerApi } from '@/lib/api';
 import { Button, Card } from '@/components/ui';
 
 export default function ManageEventPage() {
@@ -13,8 +13,8 @@ export default function ManageEventPage() {
   const [message, setMessage] = useState('');
 
   const { data: event, refetch } = useQuery({
-    queryKey: ['event', id],
-    queryFn: () => eventsApi.get(id),
+    queryKey: ['organizer-event', id],
+    queryFn: () => organizerApi.get(id),
   });
 
   async function handlePublish() {

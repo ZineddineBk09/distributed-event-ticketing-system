@@ -31,3 +31,6 @@ export class Event {
 
 export type EventDocument = Event & Document;
 export const EventSchema = SchemaFactory.createForClass(Event);
+
+EventSchema.index({ status: 1, datetime: 1 });
+EventSchema.index({ organizerId: 1, createdAt: -1 });

@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Headers,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -35,19 +36,30 @@ export class EventsController {
   }
 
   @Get('events')
-  findPublished() {
-    return this.eventsService.findPublished();
+  findPublished(@Query('page') page?: string, @Query('limit') limit?: string) {
+    return this.eventsService.findPublished(Number(page) || 1, Number(limit) || 20);
   }
 
   @Get('events/:id')
-  findOne(@Param('id') id: string) {
-    return this.eventsService.findById(id);
+  findOne(@Param('id') id: string, @Headers() headers: Record<string, string | undefined>) {
+    const userId = headers['x-user-id'];
+    const role = headers['x-user-role'] ?? 'buyer';
+    return this.eventsService.findById(id, userId ? { userId, role } : undefined);
   }
 
   @Get('organizer/events')
   findOrganizerEvents(@Headers() headers: Record<string, string | undefined>) {
     const { userId } = this.organizerUser(headers);
     return this.eventsService.findByOrganizer(userId);
+  }
+
+  @Get('organizer/events/:id')
+  findOrganizerEvent(
+    @Param('id') id: string,
+    @Headers() headers: Record<string, string | undefined>,
+  ) {
+    const { userId, role } = this.organizerUser(headers);
+    return this.eventsService.findById(id, { userId, role });
   }
 
   @Post('organizer/events')

@@ -9,6 +9,7 @@ import {
   Param,
   Post,
   Patch,
+  Query,
   RawBodyRequest,
   Req,
   Res,
@@ -127,16 +128,43 @@ export class GatewayController {
     );
   }
 
+  private parseOptionalUser(authHeader?: string): { id: string; role: string } | undefined {
+    if (authHeader?.startsWith('Bearer ') && process.env.JWT_SECRET) {
+      const payload = verifyJwtHs256(authHeader.slice(7), process.env.JWT_SECRET);
+      if (payload?.sub) {
+        return { id: payload.sub, role: String(payload.role ?? 'buyer') };
+      }
+    }
+    return undefined;
+  }
+
   @Public()
   @Get('events')
-  async listEvents(@Res() res: Response) {
-    return this.send(res, await this.proxy.forward('catalog', 'GET', '/events'));
+  async listEvents(
+    @Query('page') page: string | undefined,
+    @Query('limit') limit: string | undefined,
+    @Res() res: Response,
+  ) {
+    const qs = new URLSearchParams();
+    if (page) qs.set('page', page);
+    if (limit) qs.set('limit', limit);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.send(res, await this.proxy.forward('catalog', 'GET', `/events${suffix}`));
   }
 
   @Public()
   @Get('events/:id')
-  async getEvent(@Param('id') id: string, @Res() res: Response) {
-    return this.send(res, await this.proxy.forward('catalog', 'GET', `/events/${id}`));
+  async getEvent(
+    @Param('id') id: string,
+    @Headers('authorization') authHeader: string | undefined,
+    @Res() res: Response,
+  ) {
+    return this.send(
+      res,
+      await this.proxy.forward('catalog', 'GET', `/events/${id}`, {
+        user: this.parseOptionalUser(authHeader),
+      }),
+    );
   }
 
   private assertOrganizerRole(user?: { role: string }) {
@@ -151,6 +179,19 @@ export class GatewayController {
     return this.send(
       res,
       await this.proxy.forward('catalog', 'GET', '/organizer/events', { user: req.user }),
+    );
+  }
+
+  @Get('organizer/events/:id')
+  async getOrganizerEvent(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    this.assertOrganizerRole(req.user);
+    return this.send(
+      res,
+      await this.proxy.forward('catalog', 'GET', `/organizer/events/${id}`, { user: req.user }),
     );
   }
 
@@ -222,13 +263,7 @@ export class GatewayController {
     @Headers('authorization') authHeader: string | undefined,
     @Res() res: Response,
   ) {
-    let optionalUser: { id: string; role: string } | undefined;
-    if (authHeader?.startsWith('Bearer ') && process.env.JWT_SECRET) {
-      const payload = verifyJwtHs256(authHeader.slice(7), process.env.JWT_SECRET);
-      if (payload?.sub) {
-        optionalUser = { id: payload.sub, role: String(payload.role ?? 'buyer') };
-      }
-    }
+    const optionalUser = this.parseOptionalUser(authHeader);
     return this.send(
       res,
       await this.proxy.forward('order', 'GET', `/inventory/events/${eventId}/seats`, {
