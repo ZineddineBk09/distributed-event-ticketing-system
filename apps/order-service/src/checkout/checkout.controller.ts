@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Headers, Param, Post, UnauthorizedException } from '@nestjs/common';
 import { CheckoutService } from './checkout.service';
-import { checkoutSchema } from '@ticketing/shared';
+import { CheckoutInput, checkoutSchema } from '@ticketing/shared';
+import { ZodValidationPipe } from '@ticketing/shared/server';
 
 @Controller()
 export class CheckoutController {
@@ -10,10 +11,9 @@ export class CheckoutController {
   checkout(
     @Headers('x-user-id') userId: string | undefined,
     @Headers('x-stripe-customer-id') stripeCustomerId: string | undefined,
-    @Body() body: unknown,
+    @Body(new ZodValidationPipe(checkoutSchema)) input: CheckoutInput,
   ) {
     if (!userId) throw new UnauthorizedException('Not authenticated');
-    const input = checkoutSchema.parse(body);
     return this.checkoutService.enqueueCheckout(userId, input, stripeCustomerId);
   }
 

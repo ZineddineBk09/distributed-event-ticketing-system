@@ -15,7 +15,11 @@ import {
   loginSchema,
   refreshTokenSchema,
   updateUserRoleSchema,
+  RegisterInput,
+  LoginInput,
+  UpdateUserRoleInput,
 } from '@ticketing/shared';
+import { ZodValidationPipe } from '@ticketing/shared/server';
 import { UserRole as PrismaUserRole } from '../generated/prisma';
 
 @Controller()
@@ -23,21 +27,18 @@ export class AuthController {
   constructor(private authService: AuthService) {}
 
   @Post('auth/register')
-  register(@Body() body: unknown) {
-    const input = registerSchema.parse(body);
+  register(@Body(new ZodValidationPipe(registerSchema)) input: RegisterInput) {
     return this.authService.register(input);
   }
 
   @Post('auth/login')
-  login(@Body() body: unknown) {
-    const input = loginSchema.parse(body);
+  login(@Body(new ZodValidationPipe(loginSchema)) input: LoginInput) {
     return this.authService.login(input);
   }
 
   @Post('auth/refresh')
-  refresh(@Body() body: unknown) {
-    const { refreshToken } = refreshTokenSchema.parse(body);
-    return this.authService.refresh(refreshToken);
+  refresh(@Body(new ZodValidationPipe(refreshTokenSchema)) body: { refreshToken: string }) {
+    return this.authService.refresh(body.refreshToken);
   }
 
   @Get('users/me')
@@ -69,12 +70,11 @@ export class AuthController {
   updateUserRole(
     @Headers('x-user-role') callerRole: string | undefined,
     @Param('id') targetUserId: string,
-    @Body() body: unknown,
+    @Body(new ZodValidationPipe(updateUserRoleSchema)) body: UpdateUserRoleInput,
   ) {
     if (callerRole !== 'admin') {
       throw new ForbiddenException('Admin access required');
     }
-    const { role } = updateUserRoleSchema.parse(body);
-    return this.authService.updateUserRole(targetUserId, role as PrismaUserRole);
+    return this.authService.updateUserRole(targetUserId, body.role as PrismaUserRole);
   }
 }

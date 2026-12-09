@@ -8,15 +8,15 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { InventoryService } from './inventory.service';
-import { initInventorySchema } from '@ticketing/shared';
+import { InitInventoryInput, initInventorySchema } from '@ticketing/shared';
+import { ZodValidationPipe } from '@ticketing/shared/server';
 
 @Controller('inventory')
 export class InventoryController {
   constructor(private inventoryService: InventoryService) {}
 
   @Post('init')
-  init(@Body() body: unknown) {
-    const input = initInventorySchema.parse(body);
+  init(@Body(new ZodValidationPipe(initInventorySchema)) input: InitInventoryInput) {
     return this.inventoryService.initInventory(input);
   }
 

@@ -10,7 +10,15 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { EventsService } from './events.service';
-import { createEventSchema, updateEventSchema, updateSeatMapSchema } from '@ticketing/shared';
+import {
+  CreateEventInput,
+  SeatMapDefinition,
+  UpdateEventInput,
+  createEventSchema,
+  updateEventSchema,
+  updateSeatMapSchema,
+} from '@ticketing/shared';
+import { ZodValidationPipe } from '@ticketing/shared/server';
 
 @Controller()
 export class EventsController {
@@ -43,9 +51,11 @@ export class EventsController {
   }
 
   @Post('organizer/events')
-  create(@Headers() headers: Record<string, string | undefined>, @Body() body: unknown) {
+  create(
+    @Headers() headers: Record<string, string | undefined>,
+    @Body(new ZodValidationPipe(createEventSchema)) input: CreateEventInput,
+  ) {
     const { userId } = this.organizerUser(headers);
-    const input = createEventSchema.parse(body);
     return this.eventsService.create(userId, input);
   }
 
@@ -53,10 +63,9 @@ export class EventsController {
   update(
     @Headers() headers: Record<string, string | undefined>,
     @Param('id') id: string,
-    @Body() body: unknown,
+    @Body(new ZodValidationPipe(updateEventSchema)) input: UpdateEventInput,
   ) {
     const { userId, role } = this.organizerUser(headers);
-    const input = updateEventSchema.parse(body);
     return this.eventsService.update(id, userId, role, input);
   }
 
@@ -64,11 +73,10 @@ export class EventsController {
   updateSeatMap(
     @Headers() headers: Record<string, string | undefined>,
     @Param('id') id: string,
-    @Body() body: unknown,
+    @Body(new ZodValidationPipe(updateSeatMapSchema)) body: { seatMap: SeatMapDefinition },
   ) {
     const { userId, role } = this.organizerUser(headers);
-    const { seatMap } = updateSeatMapSchema.parse(body);
-    return this.eventsService.updateSeatMap(id, userId, role, seatMap);
+    return this.eventsService.updateSeatMap(id, userId, role, body.seatMap);
   }
 
   @Post('events/:id/publish')
