@@ -42,7 +42,8 @@ export class AuthService {
   }
 
   async register(input: RegisterInput): Promise<{ user: UserPayload; tokens: AuthTokens }> {
-    const existing = await this.prisma.user.findUnique({ where: { email: input.email } });
+    const email = input.email.trim().toLowerCase();
+    const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) {
       throw new ConflictException('Email already registered');
     }
@@ -51,19 +52,20 @@ export class AuthService {
 
     const user = await this.prisma.user.create({
       data: {
-        email: input.email,
+        email,
         passwordHash,
-        name: input.name,
+        name: input.name.trim(),
         role: PrismaUserRole.buyer,
       },
     });
 
-    const tokens = await this.issueTokens(user.id, user.email, user.role);
+    const tokens = await this.issueTokens(user.id, user.email, user.role, user.name);
     return { user: this.toPayload(user), tokens };
   }
 
   async login(input: LoginInput): Promise<{ user: UserPayload; tokens: AuthTokens }> {
-    const user = await this.prisma.user.findUnique({ where: { email: input.email } });
+    const email = input.email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user) {
       throw new UnauthorizedException('Invalid credentials');
     }
@@ -73,7 +75,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    const tokens = await this.issueTokens(user.id, user.email, user.role);
+    const tokens = await this.issueTokens(user.id, user.email, user.role, user.name);
     return { user: this.toPayload(user), tokens };
   }
 
@@ -92,12 +94,55 @@ export class AuthService {
       where: { userId: payload.sub, tokenHash },
     });
 
-    if (!stored || stored.expiresAt < new Date()) {
+    if (!stored) {
       throw new UnauthorizedException('Refresh token expired or revoked');
     }
 
-    await this.prisma.refreshToken.delete({ where: { id: stored.id } });
-    return this.issueTokens(payload.sub, payload.email, payload.role as PrismaUserRole);
+    if (stored.revokedAt) {
+      await this.prisma.refreshToken.updateMany({
+        where: { familyId: stored.familyId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      throw new UnauthorizedException('Refresh token reuse detected');
+    }
+
+    if (stored.expiresAt < new Date()) {
+      throw new UnauthorizedException('Refresh token expired or revoked');
+    }
+
+    const revoked = await this.prisma.refreshToken.updateMany({
+      where: { id: stored.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+
+    if (revoked.count === 0) {
+      await this.prisma.refreshToken.updateMany({
+        where: { familyId: stored.familyId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      throw new UnauthorizedException('Refresh token reuse detected');
+    }
+
+    const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+
+    return this.issueTokens(user.id, user.email, user.role, user.name, stored.familyId);
+  }
+
+  async logout(refreshToken: string): Promise<{ loggedOut: true }> {
+    const tokenHash = this.hashToken(refreshToken);
+    const stored = await this.prisma.refreshToken.findFirst({
+      where: { tokenHash },
+    });
+    if (stored) {
+      await this.prisma.refreshToken.updateMany({
+        where: { familyId: stored.familyId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    }
+    return { loggedOut: true };
   }
 
   async getUserById(id: string): Promise<UserPayload> {
@@ -174,10 +219,12 @@ export class AuthService {
     userId: string,
     email: string,
     role: PrismaUserRole,
+    name?: string,
+    familyId: string = crypto.randomUUID(),
   ): Promise<AuthTokens> {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    const refreshExpires = this.config.get<string>('JWT_REFRESH_EXPIRES', '7d');
     const accessToken = this.jwtService.sign(
-      { sub: userId, email, name: user?.name, role },
+      { sub: userId, email, name, role },
       {
         secret: this.config.get<string>('JWT_SECRET'),
         expiresIn: this.config.get<string>('JWT_ACCESS_EXPIRES', '15m'),
@@ -185,25 +232,40 @@ export class AuthService {
     );
 
     const refreshToken = this.jwtService.sign(
-      { sub: userId, email, role },
+      { sub: userId, email, role, jti: crypto.randomUUID() },
       {
         secret: this.config.get<string>('JWT_REFRESH_SECRET'),
-        expiresIn: this.config.get<string>('JWT_REFRESH_EXPIRES', '7d'),
+        expiresIn: refreshExpires,
       },
     );
 
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7);
+    const expiresAt = new Date(Date.now() + this.parseDurationMs(refreshExpires));
 
     await this.prisma.refreshToken.create({
       data: {
         userId,
+        familyId,
         tokenHash: this.hashToken(refreshToken),
         expiresAt,
       },
     });
 
     return { accessToken, refreshToken };
+  }
+
+  private parseDurationMs(value: string): number {
+    const match = /^(\d+)(ms|s|m|h|d)?$/.exec(value.trim());
+    if (!match) return 7 * 24 * 60 * 60 * 1000;
+    const amount = Number(match[1]);
+    const unit = match[2] ?? 's';
+    const multipliers: Record<string, number> = {
+      ms: 1,
+      s: 1000,
+      m: 60 * 1000,
+      h: 60 * 60 * 1000,
+      d: 24 * 60 * 60 * 1000,
+    };
+    return amount * (multipliers[unit] ?? 1000);
   }
 
   private hashToken(token: string): string {

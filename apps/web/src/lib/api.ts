@@ -1,4 +1,5 @@
 import { API_URL } from './config';
+import { useAuthStore } from './store';
 
 export interface ApiUser {
   id: string;
@@ -15,12 +16,50 @@ export interface AuthResponse {
 
 function getToken(): string | null {
   if (typeof window === 'undefined') return null;
-  return localStorage.getItem('accessToken');
+  return useAuthStore.getState().accessToken ?? localStorage.getItem('accessToken');
+}
+
+function getRefreshToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return useAuthStore.getState().refreshToken ?? localStorage.getItem('refreshToken');
+}
+
+let refreshPromise: Promise<string | null> | null = null;
+
+async function refreshAccessToken(): Promise<string | null> {
+  if (refreshPromise) return refreshPromise;
+
+  refreshPromise = (async () => {
+    const refreshToken = getRefreshToken();
+    if (!refreshToken) return null;
+
+    try {
+      const res = await fetch(`${API_URL}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!res.ok) {
+        useAuthStore.getState().logout();
+        return null;
+      }
+      const tokens = (await res.json()) as { accessToken: string; refreshToken: string };
+      useAuthStore.getState().setTokens(tokens.accessToken, tokens.refreshToken);
+      return tokens.accessToken;
+    } catch {
+      return null;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
 }
 
 export async function api<T>(
   path: string,
   options: RequestInit = {},
+  _retried = false,
 ): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {
@@ -30,6 +69,20 @@ export async function api<T>(
   if (token) headers.Authorization = `Bearer ${token}`;
 
   const res = await fetch(`${API_URL}${path}`, { ...options, headers });
+
+  if (
+    res.status === 401 &&
+    !_retried &&
+    !path.startsWith('/auth/login') &&
+    !path.startsWith('/auth/register') &&
+    !path.startsWith('/auth/refresh')
+  ) {
+    const newToken = await refreshAccessToken();
+    if (newToken) {
+      return api<T>(path, options, true);
+    }
+  }
+
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data.message || data.error || `Request failed: ${res.status}`);

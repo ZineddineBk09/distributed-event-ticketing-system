@@ -41,6 +41,11 @@ export class AuthController {
     return this.authService.refresh(body.refreshToken);
   }
 
+  @Post('auth/logout')
+  logout(@Body(new ZodValidationPipe(refreshTokenSchema)) body: { refreshToken: string }) {
+    return this.authService.logout(body.refreshToken);
+  }
+
   @Get('users/me')
   getMe(@Headers('x-user-id') userId?: string) {
     if (!userId) {

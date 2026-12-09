@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { AuthService } from '../dist/auth/auth.service.js';
 import { AuthController } from '../dist/auth/auth.controller.js';
 
@@ -15,7 +15,7 @@ function createMockConfig(overrides = {}) {
   return { get: (key, fallback) => values[key] ?? fallback };
 }
 
-test('AuthService.register always forces buyer role regardless of payload', async () => {
+test('AuthService.register normalizes email and always forces buyer role', async () => {
   let createdData;
   const prisma = {
     user: {
@@ -34,14 +34,72 @@ test('AuthService.register always forces buyer role regardless of payload', asyn
 
   const service = new AuthService(prisma, jwtService, createMockConfig());
   const res = await service.register({
-    email: 'test@example.com',
+    email: '  Test@Example.COM ',
     password: 'password123',
     name: 'Test',
     role: 'admin',
   });
 
+  assert.equal(createdData.email, 'test@example.com');
   assert.equal(createdData.role, 'buyer');
   assert.equal(res.user.role, 'buyer');
+});
+
+test('AuthService.refresh detects token reuse and revokes token family', async () => {
+  let revokedWhere;
+  const prisma = {
+    refreshToken: {
+      findFirst: async () => ({
+        id: 'rt-1',
+        familyId: 'fam-1',
+        userId: 'u-1',
+        revokedAt: new Date(),
+        expiresAt: new Date(Date.now() + 60_000),
+      }),
+      updateMany: async ({ where }) => {
+        revokedWhere = where;
+        return { count: 2 };
+      },
+    },
+  };
+  const jwtService = { verify: () => ({ sub: 'u-1', email: 'a@b.com', role: 'buyer' }) };
+
+  const service = new AuthService(prisma, jwtService, createMockConfig());
+  await assert.rejects(() => service.refresh('reused-token'), UnauthorizedException);
+  assert.equal(revokedWhere.familyId, 'fam-1');
+});
+
+test('AuthService.refresh fetches fresh user role from DB and preserves familyId', async () => {
+  let issuedArgs;
+  const prisma = {
+    user: {
+      findUnique: async () => ({ id: 'u-1', email: 'a@b.com', name: 'A', role: 'organizer' }),
+    },
+    refreshToken: {
+      findFirst: async () => ({
+        id: 'rt-1',
+        familyId: 'fam-99',
+        userId: 'u-1',
+        revokedAt: null,
+        expiresAt: new Date(Date.now() + 60_000),
+      }),
+      updateMany: async () => ({ count: 1 }),
+      create: async ({ data }) => {
+        issuedArgs = data;
+        return data;
+      },
+    },
+  };
+  const jwtService = {
+    verify: () => ({ sub: 'u-1', email: 'a@b.com', role: 'buyer' }),
+    sign: (payload) => JSON.stringify(payload),
+  };
+
+  const service = new AuthService(prisma, jwtService, createMockConfig());
+  const tokens = await service.refresh('valid-token');
+  const accessPayload = JSON.parse(tokens.accessToken);
+  assert.equal(accessPayload.role, 'organizer');
+  assert.equal(issuedArgs.familyId, 'fam-99');
 });
 
 test('AuthController.updateUserRole enforces admin role', async () => {

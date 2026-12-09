@@ -57,6 +57,12 @@ export class GatewayController {
     return this.send(res, await this.proxy.forward('auth', 'POST', '/auth/refresh', { body }));
   }
 
+  @Public()
+  @Post('auth/logout')
+  async logout(@Body() body: unknown, @Res() res: Response) {
+    return this.send(res, await this.proxy.forward('auth', 'POST', '/auth/logout', { body }));
+  }
+
   @Get('users/me')
   async getMe(@Req() req: AuthedRequest, @Res() res: Response) {
     return this.send(
