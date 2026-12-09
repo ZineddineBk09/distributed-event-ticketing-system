@@ -3,8 +3,29 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { SeatEventsService } from '../events/seat-events.service';
-import { InitInventoryInput } from '@ticketing/shared';
-import { SeatStatus } from '@ticketing/shared';
+import { InitInventoryInput, SeatStatus } from '@ticketing/shared';
+
+const RELEASE_IF_OWNER_LUA = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("DEL", KEYS[1])
+end
+return 0
+`;
+
+interface RawSeatRow {
+  id: string;
+  event_id: string;
+  seat_id: string;
+  label: string;
+  price: unknown;
+  status: 'available' | 'held' | 'reserved' | 'sold';
+  held_by: string | null;
+  held_until: Date | null;
+  reserved_order_id: string | null;
+  version: number;
+  created_at: Date;
+  updated_at: Date;
+}
 
 @Injectable()
 export class InventoryService {
@@ -14,6 +35,29 @@ export class InventoryService {
     private seatEvents: SeatEventsService,
     private config: ConfigService,
   ) {}
+
+  private getHoldTtlSeconds(): number {
+    const raw = this.config.get<string | number>('SEAT_HOLD_TTL', 600);
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 600;
+  }
+
+  private mapRawSeat(row: RawSeatRow) {
+    return {
+      id: row.id,
+      eventId: row.event_id,
+      seatId: row.seat_id,
+      label: row.label,
+      price: row.price,
+      status: row.status,
+      heldBy: row.held_by,
+      heldUntil: row.held_until,
+      reservedOrderId: row.reserved_order_id,
+      version: row.version,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
 
   async initInventory(input: InitInventoryInput) {
     const existing = await this.prisma.seatInventory.count({
@@ -40,49 +84,67 @@ export class InventoryService {
   }
 
   async getEventSeats(eventId: string) {
-    return this.prisma.seatInventory.findMany({
+    const now = new Date();
+    const seats = await this.prisma.seatInventory.findMany({
       where: { eventId },
       orderBy: { label: 'asc' },
+    });
+
+    return seats.map((seat) => {
+      if (seat.status === 'held' && seat.heldUntil && seat.heldUntil < now) {
+        return {
+          ...seat,
+          status: 'available' as const,
+          heldBy: null,
+          heldUntil: null,
+        };
+      }
+      return seat;
     });
   }
 
   async holdSeat(eventId: string, seatId: string, userId: string) {
-    const seat = await this.prisma.seatInventory.findUnique({
-      where: { eventId_seatId: { eventId, seatId } },
-    });
-    if (!seat) throw new NotFoundException('Seat not found');
-    if (seat.status === 'sold' || seat.status === 'reserved') {
-      throw new ConflictException(`Seat already ${seat.status}`);
-    }
-
-    const ttl = this.config.get<number>('SEAT_HOLD_TTL', 600);
-    const key = this.redis.seatKey(eventId, seatId);
+    const ttl = this.getHoldTtlSeconds();
     const heldUntil = new Date(Date.now() + ttl * 1000);
+    const key = this.redis.seatKey(eventId, seatId);
 
-    const acquired = await this.redis.client.set(key, userId, 'EX', ttl, 'NX');
-    if (!acquired) {
-      const holder = await this.redis.client.get(key);
-      if (holder === userId) {
-        await this.redis.client.expire(key, ttl);
-      } else {
-        throw new ConflictException('Seat is held by another user');
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<RawSeatRow[]>`
+        UPDATE seat_inventory
+        SET status = 'held',
+            held_by = ${userId},
+            held_until = ${heldUntil},
+            version = version + 1,
+            updated_at = NOW()
+        WHERE event_id = ${eventId}
+          AND seat_id = ${seatId}
+          AND (
+            status = 'available'
+            OR (status = 'held' AND (held_by = ${userId} OR held_until < NOW()))
+          )
+        RETURNING id, event_id, seat_id, label, price, status, held_by, held_until, reserved_order_id, version, created_at, updated_at
+      `;
+
+      if (rows.length === 0) {
+        return null;
       }
-    }
 
-    if (seat.status === 'held' && seat.heldBy !== userId) {
-      await this.redis.client.del(key);
+      await this.redis.client.set(key, userId, 'EX', ttl);
+      return this.mapRawSeat(rows[0]);
+    });
+
+    if (!updated) {
+      const seat = await this.prisma.seatInventory.findUnique({
+        where: { eventId_seatId: { eventId, seatId } },
+      });
+      if (!seat) {
+        throw new NotFoundException('Seat not found');
+      }
+      if (seat.status === 'sold' || seat.status === 'reserved') {
+        throw new ConflictException(`Seat already ${seat.status}`);
+      }
       throw new ConflictException('Seat is held by another user');
     }
-
-    const updated = await this.prisma.seatInventory.update({
-      where: { eventId_seatId: { eventId, seatId } },
-      data: {
-        status: 'held',
-        heldBy: userId,
-        heldUntil,
-        version: { increment: 1 },
-      },
-    });
 
     await this.seatEvents.publishSeatUpdate({
       eventId,
@@ -96,32 +158,41 @@ export class InventoryService {
   }
 
   async releaseSeat(eventId: string, seatId: string, userId: string) {
-    const seat = await this.prisma.seatInventory.findUnique({
-      where: { eventId_seatId: { eventId, seatId } },
-    });
-    if (!seat) throw new NotFoundException('Seat not found');
-    if (seat.status === 'sold' || seat.status === 'reserved') {
-      throw new ConflictException(`Cannot release ${seat.status} seat`);
-    }
-
     const key = this.redis.seatKey(eventId, seatId);
-    const holder = await this.redis.client.get(key);
-    if (holder && holder !== userId) {
-      throw new ConflictException('Not your hold');
+
+    const rows = await this.prisma.$queryRaw<RawSeatRow[]>`
+      UPDATE seat_inventory
+      SET status = 'available',
+          held_by = NULL,
+          held_until = NULL,
+          version = version + 1,
+          updated_at = NOW()
+      WHERE event_id = ${eventId}
+        AND seat_id = ${seatId}
+        AND status = 'held'
+        AND held_by = ${userId}
+      RETURNING id, event_id, seat_id, label, price, status, held_by, held_until, reserved_order_id, version, created_at, updated_at
+    `;
+
+    if (rows.length === 0) {
+      const seat = await this.prisma.seatInventory.findUnique({
+        where: { eventId_seatId: { eventId, seatId } },
+      });
+      if (!seat) {
+        throw new NotFoundException('Seat not found');
+      }
+      if (seat.status === 'sold' || seat.status === 'reserved') {
+        throw new ConflictException(`Cannot release ${seat.status} seat`);
+      }
+      if (seat.status === 'held' && seat.heldBy !== userId) {
+        throw new ConflictException('Not your hold');
+      }
+      return seat;
     }
 
-    await this.redis.client.del(key);
+    await this.redis.client.eval(RELEASE_IF_OWNER_LUA, 1, key, userId);
 
-    const updated = await this.prisma.seatInventory.update({
-      where: { eventId_seatId: { eventId, seatId } },
-      data: {
-        status: 'available',
-        heldBy: null,
-        heldUntil: null,
-        version: { increment: 1 },
-      },
-    });
-
+    const updated = this.mapRawSeat(rows[0]);
     await this.seatEvents.publishSeatUpdate({
       eventId,
       seatId,
