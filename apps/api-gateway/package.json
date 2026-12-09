@@ -5,7 +5,8 @@
   "scripts": {
     "build": "nest build",
     "dev": "nest start --watch",
-    "start": "node dist/main"
+    "start": "node dist/main",
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@nestjs/axios": "^3.1.3",

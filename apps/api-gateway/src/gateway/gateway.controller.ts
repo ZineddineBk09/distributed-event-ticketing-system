@@ -17,7 +17,7 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
-import { verifyJwtHs256 } from '@ticketing/shared/server';
+import { verifyJwtToken } from '@ticketing/shared/server';
 import { ProxyService } from '../proxy/proxy.service';
 import { AuthGuard } from '../auth/auth.guard';
 import { Public } from '../auth/public.decorator';
@@ -129,8 +129,11 @@ export class GatewayController {
   }
 
   private parseOptionalUser(authHeader?: string): { id: string; role: string } | undefined {
-    if (authHeader?.startsWith('Bearer ') && process.env.JWT_SECRET) {
-      const payload = verifyJwtHs256(authHeader.slice(7), process.env.JWT_SECRET);
+    if (authHeader?.startsWith('Bearer ')) {
+      const payload = verifyJwtToken(authHeader.slice(7), {
+        secret: process.env.JWT_SECRET,
+        publicKey: process.env.JWT_PUBLIC_KEY?.replace(/\\n/g, '\n'),
+      });
       if (payload?.sub) {
         return { id: payload.sub, role: String(payload.role ?? 'buyer') };
       }
@@ -306,9 +309,19 @@ export class GatewayController {
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post('checkout')
   async checkout(@Req() req: AuthedRequest, @Body() body: unknown, @Res() res: Response) {
+    let user = req.user;
+    if (user && !user.stripeCustomerId) {
+      const me = await this.proxy.forward('auth', 'GET', '/users/me', { user });
+      if (me.status === 200 && (me.data as { stripeCustomerId?: string | null })?.stripeCustomerId) {
+        user = {
+          ...user,
+          stripeCustomerId: (me.data as { stripeCustomerId?: string | null }).stripeCustomerId,
+        };
+      }
+    }
     const result = await this.proxy.forward('order', 'POST', '/checkout', {
       body,
-      user: req.user,
+      user,
     });
     return res.status(result.status === 200 ? 202 : result.status).json(result.data);
   }

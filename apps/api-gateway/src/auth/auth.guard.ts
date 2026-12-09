@@ -5,21 +5,18 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
-import { firstValueFrom } from 'rxjs';
-import { getRequestId, signInternalHeaders } from '@ticketing/shared/server';
+import { verifyJwtToken } from '@ticketing/shared/server';
 import { IS_PUBLIC_KEY } from './public.decorator';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
   constructor(
     private reflector: Reflector,
-    private http: HttpService,
     private config: ConfigService,
   ) {}
 
-  async canActivate(context: ExecutionContext): Promise<boolean> {
+  canActivate(context: ExecutionContext): boolean {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
       context.getClass(),
@@ -32,23 +29,23 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException('Missing access token');
     }
 
-    const authUrl = this.config.get<string>('AUTH_SERVICE_URL', 'http://localhost:3001');
-    const requestId = getRequestId();
-    try {
-      const { data } = await firstValueFrom(
-        this.http.get(`${authUrl}/auth/verify`, {
-          timeout: 3000,
-          headers: {
-            Authorization: authHeader,
-            ...(requestId ? { 'x-request-id': requestId } : {}),
-            ...signInternalHeaders({ method: 'GET', path: '/auth/verify' }),
-          },
-        }),
-      );
-      request.user = data;
-      return true;
-    } catch {
+    const token = authHeader.slice(7);
+    const payload = verifyJwtToken(token, {
+      secret: this.config.get<string>('JWT_SECRET'),
+      publicKey: this.config.get<string>('JWT_PUBLIC_KEY')?.replace(/\\n/g, '\n'),
+    });
+
+    if (!payload) {
       throw new UnauthorizedException('Invalid access token');
     }
+
+    request.user = {
+      id: payload.sub,
+      email: payload.email ?? '',
+      name: payload.name ?? '',
+      role: payload.role ?? 'buyer',
+      stripeCustomerId: payload.stripeCustomerId ?? null,
+    };
+    return true;
   }
 }

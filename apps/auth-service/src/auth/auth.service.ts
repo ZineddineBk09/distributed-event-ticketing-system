@@ -59,7 +59,13 @@ export class AuthService {
       },
     });
 
-    const tokens = await this.issueTokens(user.id, user.email, user.role, user.name);
+    const tokens = await this.issueTokens(
+      user.id,
+      user.email,
+      user.role,
+      user.name,
+      user.stripeCustomerId,
+    );
     return { user: this.toPayload(user), tokens };
   }
 
@@ -75,7 +81,13 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    const tokens = await this.issueTokens(user.id, user.email, user.role, user.name);
+    const tokens = await this.issueTokens(
+      user.id,
+      user.email,
+      user.role,
+      user.name,
+      user.stripeCustomerId,
+    );
     return { user: this.toPayload(user), tokens };
   }
 
@@ -128,7 +140,14 @@ export class AuthService {
       throw new UnauthorizedException('User not found');
     }
 
-    return this.issueTokens(user.id, user.email, user.role, user.name, stored.familyId);
+    return this.issueTokens(
+      user.id,
+      user.email,
+      user.role,
+      user.name,
+      user.stripeCustomerId,
+      stored.familyId,
+    );
   }
 
   async logout(refreshToken: string): Promise<{ loggedOut: true }> {
@@ -220,13 +239,24 @@ export class AuthService {
     email: string,
     role: PrismaUserRole,
     name?: string,
+    stripeCustomerId?: string | null,
     familyId: string = crypto.randomUUID(),
   ): Promise<AuthTokens> {
     const refreshExpires = this.config.get<string>('JWT_REFRESH_EXPIRES', '7d');
+    const privateKey = this.config.get<string>('JWT_PRIVATE_KEY');
     const accessToken = this.jwtService.sign(
-      { sub: userId, email, name, role },
       {
-        secret: this.config.get<string>('JWT_SECRET'),
+        sub: userId,
+        email,
+        name,
+        role,
+        ...(stripeCustomerId ? { stripeCustomerId } : {}),
+        jti: crypto.randomUUID(),
+      },
+      {
+        ...(privateKey
+          ? { privateKey: privateKey.replace(/\\n/g, '\n'), algorithm: 'RS256' as const }
+          : { secret: this.config.get<string>('JWT_SECRET') }),
         expiresIn: this.config.get<string>('JWT_ACCESS_EXPIRES', '15m'),
       },
     );
