@@ -118,6 +118,11 @@ export class StripeWebhookController {
       data: { status: 'confirmed' },
     });
 
+    await tx.checkoutJob?.updateMany({
+      where: { orderId },
+      data: { clientSecret: null },
+    });
+
     const seatIds = order.items.map((item) => item.seatId);
     await tx.seatInventory.updateMany({
       where: {
@@ -156,6 +161,11 @@ export class StripeWebhookController {
     await tx.order.update({
       where: { id: orderId },
       data: { status: 'failed' },
+    });
+
+    await tx.checkoutJob?.updateMany({
+      where: { orderId },
+      data: { clientSecret: null },
     });
 
     const seatIds = order.items.map((item) => item.seatId);

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Headers,
@@ -52,6 +53,14 @@ export class AuthController {
       throw new UnauthorizedException('Not authenticated');
     }
     return this.authService.getUserById(userId);
+  }
+
+  @Delete('users/me')
+  deleteMe(@Headers('x-user-id') userId?: string) {
+    if (!userId) {
+      throw new UnauthorizedException('Not authenticated');
+    }
+    return this.authService.anonymizeUser(userId);
   }
 
   @Post('users/me/stripe-customer')

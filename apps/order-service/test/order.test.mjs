@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { InventoryService } from '../dist/inventory/inventory.service.js';
+import { CheckoutService } from '../dist/checkout/checkout.service.js';
 import { CheckoutProcessor } from '../dist/checkout/checkout.processor.js';
 import { StripeWebhookController } from '../dist/stripe/stripe.webhook.controller.js';
 import { SeatsGateway } from '../dist/websocket/seats.gateway.js';
@@ -385,4 +386,90 @@ test('InventoryService.getEventSeats serves warm Redis snapshot without hitting 
   const seats = await svc.getEventSeats('e1', 'u-1');
   assert.equal(dbCalls, 0);
   assert.equal(seats[0].isHeldByMe, true);
+});
+
+test('InventoryService.holdSeat enforces per-user hold cap', async () => {
+  const svc = new InventoryService(
+    {
+      seatInventory: {
+        findUnique: async () => ({ status: 'available' }),
+        count: async () => 2,
+      },
+    },
+    { seatKey: () => '', client: { get: async () => null } },
+    { publishSeatUpdate: async () => {} },
+    { get: (k, d) => (k === 'MAX_HELD_SEATS_PER_USER' ? 2 : d) },
+  );
+
+  await assert.rejects(() => svc.holdSeat('e1', 's3', 'u1'), /Cannot hold more than 2 seats/);
+});
+
+test('CheckoutService deduplicates by idempotencyKey and CheckoutProcessor computes integer-cents promo + fees', async () => {
+  const checkoutService = new CheckoutService(
+    {
+      checkoutJob: {
+        findUnique: async () => ({ id: 'existing-job', userId: 'u1', status: 'queued' }),
+      },
+    },
+    { client: { get: async () => null } },
+    { add: async () => ({ id: 'bull-1' }) },
+  );
+
+  const dedup = await checkoutService.enqueueCheckout(
+    'u1',
+    { eventId: 'e1', seatIds: ['s1'] },
+    undefined,
+    'idem-key-1',
+  );
+  assert.equal(dedup.jobId, 'existing-job');
+  assert.equal(dedup.deduplicated, true);
+
+  let createdOrder;
+  let chargedAmount;
+  const processor = new CheckoutProcessor(
+    {
+      checkoutJob: { update: async () => ({}) },
+      order: { update: async () => ({}) },
+      $transaction: async (fn) =>
+        fn({
+          checkoutJob: { findUnique: async () => ({ id: 'j1', orderId: null }), update: async () => ({}) },
+          $queryRaw: async () => [
+            { id: '1', seat_id: 's1', label: 'A1', price: '100.00', status: 'held', held_by: 'u1', held_until: null },
+          ],
+          promoCode: {
+            findUnique: async () => ({ id: 'p1', code: 'VIP20', eventId: 'e1', percentOff: 20, maxUses: 10, usedCount: 0, expiresAt: null }),
+            updateMany: async () => ({ count: 1 }),
+          },
+          order: {
+            create: async ({ data }) => {
+              createdOrder = { id: 'o1', ...data, items: [{ seatId: 's1' }] };
+              return createdOrder;
+            },
+          },
+          seatInventory: { updateMany: async () => ({}) },
+        }),
+    },
+    { seatKey: (e, s) => `seat:${e}:${s}`, client: { get: async () => 'u1', del: async () => 1 } },
+    { publishSeatUpdate: async () => {} },
+    {
+      createPaymentIntent: async ({ amount }) => {
+        chargedAmount = amount;
+        return { paymentIntentId: 'pi_1', clientSecret: 'cs_1' };
+      },
+    },
+    { get: (k, d) => (k === 'SERVICE_FEE_BPS' ? 500 : k === 'TAX_RATE_BPS' ? 1000 : d) },
+  );
+
+  await processor.process({
+    data: { jobId: 'j1', userId: 'u1', eventId: 'e1', seatIds: ['s1'], promoCode: 'VIP20' },
+    attemptsMade: 0,
+    opts: { attempts: 3 },
+  });
+
+  // 10000 - 20% = 8000; 5% fee = 400; 10% tax on 8400 = 840; total = 9240 cents ($92.40)
+  assert.equal(createdOrder.subtotalCents, 10000);
+  assert.equal(createdOrder.discountCents, 2000);
+  assert.equal(createdOrder.feeCents, 400);
+  assert.equal(createdOrder.taxCents, 840);
+  assert.equal(chargedAmount, 9240);
 });

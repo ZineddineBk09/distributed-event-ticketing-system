@@ -83,8 +83,20 @@ export const holdSeatSchema = z.object({
 });
 
 export const checkoutSchema = z.object({
-  eventId: z.string(),
-  seatIds: z.array(z.string()).min(1),
+  eventId: z.string().min(1),
+  seatIds: z
+    .array(z.string().min(1))
+    .min(1)
+    .transform((ids) => [...new Set(ids)]),
+  promoCode: z.string().trim().min(1).max(32).optional(),
+});
+
+export const createPromoCodeSchema = z.object({
+  code: z.string().trim().min(2).max(32),
+  eventId: z.string().optional(),
+  percentOff: z.number().int().min(1).max(100),
+  maxUses: z.number().int().positive().optional(),
+  expiresAt: z.string().datetime().optional(),
 });
 
 export const initInventorySchema = z.object({
@@ -98,5 +110,6 @@ export type LoginInput = z.infer<typeof loginSchema>;
 export type CreateEventInput = z.infer<typeof createEventSchema>;
 export type UpdateEventInput = z.infer<typeof updateEventSchema>;
 export type CheckoutInput = z.infer<typeof checkoutSchema>;
+export type CreatePromoCodeInput = z.infer<typeof createPromoCodeSchema>;
 export type InitInventoryInput = z.infer<typeof initInventorySchema>;
 

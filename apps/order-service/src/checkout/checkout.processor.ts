@@ -13,6 +13,7 @@ export interface CheckoutJobData {
   userId: string;
   eventId: string;
   seatIds: string[];
+  promoCode?: string;
   stripeCustomerId?: string;
 }
 
@@ -32,7 +33,7 @@ export class CheckoutProcessor extends WorkerHost {
   }
 
   async process(job: Job<CheckoutJobData>) {
-    const { jobId, userId, eventId, stripeCustomerId } = job.data;
+    const { jobId, userId, eventId, stripeCustomerId, promoCode } = job.data;
     const uniqueSeatIds = [...new Set(job.data.seatIds)].sort();
 
     await this.prisma.checkoutJob.update({
@@ -41,6 +42,8 @@ export class CheckoutProcessor extends WorkerHost {
     });
 
     const reservationTtlSeconds = Number(this.config.get('PAYMENT_RESERVATION_TTL', 900)) || 900;
+    const serviceFeeBps = Number(this.config.get('SERVICE_FEE_BPS', 500)) || 0;
+    const taxRateBps = Number(this.config.get('TAX_RATE_BPS', 0)) || 0;
     let createdOrderId: string | null = null;
     let reservedSeatIds: string[] = [];
 
@@ -105,7 +108,43 @@ export class CheckoutProcessor extends WorkerHost {
           }
         }
 
-        const totalCents = seats.reduce((sum, s) => sum + Math.round(Number(s.price) * 100), 0);
+        const subtotalCents = seats.reduce((sum, s) => sum + Math.round(Number(s.price) * 100), 0);
+        let discountCents = 0;
+        let appliedPromoCode: string | null = null;
+
+        if (promoCode) {
+          const normalized = promoCode.trim().toUpperCase();
+          const promo = await tx.promoCode?.findUnique({ where: { code: normalized } });
+          if (!promo) {
+            throw new Error(`Promo code ${normalized} is invalid`);
+          }
+          if (promo.eventId && promo.eventId !== eventId) {
+            throw new Error(`Promo code ${normalized} is not valid for this event`);
+          }
+          if (promo.expiresAt && promo.expiresAt < now) {
+            throw new Error(`Promo code ${normalized} has expired`);
+          }
+          if (promo.maxUses !== null && promo.usedCount >= promo.maxUses) {
+            throw new Error(`Promo code ${normalized} usage limit reached`);
+          }
+          const updated = await tx.promoCode.updateMany({
+            where: {
+              id: promo.id,
+              ...(promo.maxUses !== null ? { usedCount: { lt: promo.maxUses } } : {}),
+            },
+            data: { usedCount: { increment: 1 } },
+          });
+          if (updated.count === 0) {
+            throw new Error(`Promo code ${normalized} usage limit reached`);
+          }
+          discountCents = Math.round((subtotalCents * promo.percentOff) / 100);
+          appliedPromoCode = normalized;
+        }
+
+        const discountedSubtotal = Math.max(0, subtotalCents - discountCents);
+        const feeCents = Math.round((discountedSubtotal * serviceFeeBps) / 10_000);
+        const taxCents = Math.round(((discountedSubtotal + feeCents) * taxRateBps) / 10_000);
+        const totalCents = Math.max(0, discountedSubtotal + feeCents + taxCents);
         const total = totalCents / 100;
         const expiresAt = new Date(Date.now() + reservationTtlSeconds * 1000);
 
@@ -114,6 +153,11 @@ export class CheckoutProcessor extends WorkerHost {
             userId,
             eventId,
             status: 'awaiting_payment',
+            subtotalCents,
+            discountCents,
+            feeCents,
+            taxCents,
+            promoCode: appliedPromoCode,
             total,
             expiresAt,
             items: {

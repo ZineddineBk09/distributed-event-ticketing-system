@@ -56,6 +56,11 @@ model Order {
   userId                String      @map("user_id")
   eventId               String      @map("event_id")
   status                OrderStatus @default(pending)
+  subtotalCents         Int         @default(0) @map("subtotal_cents")
+  feeCents              Int         @default(0) @map("fee_cents")
+  taxCents              Int         @default(0) @map("tax_cents")
+  discountCents         Int         @default(0) @map("discount_cents")
+  promoCode             String?     @map("promo_code")
   total                 Decimal     @db.Decimal(10, 2)
   stripePaymentIntentId String?     @unique @map("stripe_payment_intent_id")
   expiresAt             DateTime?   @map("expires_at")
@@ -81,20 +86,35 @@ model OrderItem {
 }
 
 model CheckoutJob {
-  id              String            @id @default(uuid())
-  userId          String            @map("user_id")
-  eventId         String            @map("event_id")
-  seatIds         String[]          @map("seat_ids")
-  status          CheckoutJobStatus @default(queued)
-  orderId         String?           @map("order_id")
-  clientSecret    String?           @map("client_secret")
-  errorMessage    String?           @map("error_message")
-  bullJobId       String?           @map("bull_job_id")
-  createdAt       DateTime          @default(now()) @map("created_at")
-  updatedAt       DateTime          @updatedAt @map("updated_at")
+  id             String            @id @default(uuid())
+  userId         String            @map("user_id")
+  eventId        String            @map("event_id")
+  seatIds        String[]          @map("seat_ids")
+  promoCode      String?           @map("promo_code")
+  idempotencyKey String?           @unique @map("idempotency_key")
+  status         CheckoutJobStatus @default(queued)
+  orderId        String?           @map("order_id")
+  clientSecret   String?           @map("client_secret")
+  errorMessage   String?           @map("error_message")
+  bullJobId      String?           @map("bull_job_id")
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
 
   @@index([userId])
   @@map("checkout_jobs")
+}
+
+model PromoCode {
+  id         String    @id @default(uuid())
+  code       String    @unique
+  eventId    String?   @map("event_id")
+  percentOff Int       @map("percent_off")
+  maxUses    Int?      @map("max_uses")
+  usedCount  Int       @default(0) @map("used_count")
+  expiresAt  DateTime? @map("expires_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@map("promo_codes")
 }
 
 model ProcessedStripeEvent {

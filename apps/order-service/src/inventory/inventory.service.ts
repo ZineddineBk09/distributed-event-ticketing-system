@@ -183,9 +183,39 @@ export class InventoryService {
     });
   }
 
+  private getMaxHeldSeatsPerUser(): number {
+    const raw = this.config.get<string | number>('MAX_HELD_SEATS_PER_USER', 8);
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 8;
+  }
+
   async holdSeat(eventId: string, seatId: string, userId: string) {
     if (await this.redis.client.get(`event:closed:${eventId}`)) {
       throw new ConflictException('Event is closed for ticket sales');
+    }
+
+    const maxHolds = this.getMaxHeldSeatsPerUser();
+    if (typeof this.prisma.seatInventory?.count === 'function') {
+      const existingSeat = await this.prisma.seatInventory.findUnique({
+        where: { eventId_seatId: { eventId, seatId } },
+      });
+      const alreadyHeldByUser =
+        existingSeat?.status === 'held' &&
+        existingSeat.heldBy === userId &&
+        (!existingSeat.heldUntil || existingSeat.heldUntil > new Date());
+      if (!alreadyHeldByUser) {
+        const activeCount = await this.prisma.seatInventory.count({
+          where: {
+            eventId,
+            status: 'held',
+            heldBy: userId,
+            heldUntil: { gt: new Date() },
+          },
+        });
+        if (activeCount >= maxHolds) {
+          throw new ConflictException(`Cannot hold more than ${maxHolds} seats per event`);
+        }
+      }
     }
 
     const ttl = this.getHoldTtlSeconds();

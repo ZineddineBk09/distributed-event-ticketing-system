@@ -55,6 +55,11 @@ export class ReservationReaperService extends WorkerHost implements OnModuleInit
         });
         if (updated.count === 0) return [];
 
+        await tx.checkoutJob?.updateMany({
+          where: { orderId: order.id },
+          data: { clientSecret: null },
+        });
+
         const seatIds = order.items.map((item) => item.seatId);
         await tx.seatInventory.updateMany({
           where: {

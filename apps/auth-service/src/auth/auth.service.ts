@@ -172,6 +172,31 @@ export class AuthService {
     return this.toPayload(user);
   }
 
+  async anonymizeUser(userId: string): Promise<{ anonymized: true }> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.refreshToken.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
+      this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          email: `deleted-${userId}@anon.local`,
+          name: 'Deleted User',
+          passwordHash: crypto.randomBytes(32).toString('hex'),
+          stripeCustomerId: null,
+        },
+      }),
+    ]);
+
+    return { anonymized: true };
+  }
+
   async updateUserRole(targetUserId: string, role: PrismaUserRole): Promise<UserPayload> {
     const existing = await this.prisma.user.findUnique({ where: { id: targetUserId } });
     if (!existing) {

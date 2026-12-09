@@ -3,6 +3,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Headers,
@@ -95,6 +96,14 @@ export class GatewayController {
     return this.send(
       res,
       await this.proxy.forward('auth', 'GET', '/users/me', { user: req.user }),
+    );
+  }
+
+  @Delete('users/me')
+  async deleteMe(@Req() req: AuthedRequest, @Res() res: Response) {
+    return this.send(
+      res,
+      await this.proxy.forward('auth', 'DELETE', '/users/me', { user: req.user }),
     );
   }
 
@@ -308,7 +317,12 @@ export class GatewayController {
 
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post('checkout')
-  async checkout(@Req() req: AuthedRequest, @Body() body: unknown, @Res() res: Response) {
+  async checkout(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Res() res: Response,
+  ) {
     let user = req.user;
     if (user && !user.stripeCustomerId) {
       const me = await this.proxy.forward('auth', 'GET', '/users/me', { user });
@@ -322,8 +336,21 @@ export class GatewayController {
     const result = await this.proxy.forward('order', 'POST', '/checkout', {
       body,
       user,
+      ...(idempotencyKey ? { headers: { 'idempotency-key': idempotencyKey } } : {}),
     });
     return res.status(result.status === 200 ? 202 : result.status).json(result.data);
+  }
+
+  @Post('organizer/promo-codes')
+  async createPromoCode(@Req() req: AuthedRequest, @Body() body: unknown, @Res() res: Response) {
+    this.assertOrganizerRole(req.user);
+    return this.send(
+      res,
+      await this.proxy.forward('order', 'POST', '/organizer/promo-codes', {
+        body,
+        user: req.user,
+      }),
+    );
   }
 
   @Get('checkout/:jobId')
