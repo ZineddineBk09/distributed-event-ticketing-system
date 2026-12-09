@@ -156,4 +156,47 @@ export class TicketsService {
       checkedInAt: ticket!.checkedInAt,
     };
   }
+
+  async getUserTickets(userId: string) {
+    return this.prisma.ticket.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async transferTicket(ticketId: string, currentUserId: string, recipientUserId: string) {
+    if (currentUserId === recipientUserId) {
+      throw new BadRequestException('Cannot transfer ticket to yourself');
+    }
+
+    const existing = await this.prisma.ticket.findUnique({
+      where: { id: ticketId },
+      include: { order: true },
+    });
+    if (!existing || existing.userId !== currentUserId) {
+      throw new NotFoundException('Ticket not found');
+    }
+    if (existing.order?.status !== 'confirmed') {
+      throw new ConflictException('Only confirmed tickets can be transferred');
+    }
+    if (existing.checkedInAt) {
+      throw new ConflictException('Checked-in tickets cannot be transferred');
+    }
+
+    const newQrToken = this.signTicketToken({
+      ticketId: existing.id,
+      eventId: existing.eventId,
+      seatId: existing.seatId,
+    });
+
+    const result = await this.prisma.ticket.updateMany({
+      where: { id: ticketId, userId: currentUserId, checkedInAt: null },
+      data: { userId: recipientUserId, qrToken: newQrToken },
+    });
+    if (result.count === 0) {
+      throw new ConflictException('Ticket transfer failed');
+    }
+
+    return this.prisma.ticket.findUnique({ where: { id: ticketId } });
+  }
 }

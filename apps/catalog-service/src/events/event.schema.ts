@@ -16,6 +16,9 @@ export class Event {
   @Prop({ required: true })
   datetime!: Date;
 
+  @Prop({ default: 'UTC' })
+  timezone!: string;
+
   @Prop({ type: [String], default: [] })
   images!: string[];
 

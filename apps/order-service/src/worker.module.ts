@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { BullModule } from '@nestjs/bullmq';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { StripeModule } from './stripe/stripe.module';
 import { SeatEventsService } from './events/seat-events.service';
 import { CheckoutProcessor } from './checkout/checkout.processor';
@@ -26,6 +27,7 @@ import { HoldReaperService } from './inventory/hold-reaper.service';
     ),
     PrismaModule,
     RedisModule,
+    NotificationsModule,
     StripeModule,
   ],
   providers: [

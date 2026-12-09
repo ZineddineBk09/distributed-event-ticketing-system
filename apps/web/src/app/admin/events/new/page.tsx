@@ -11,6 +11,9 @@ export default function NewEventPage() {
   const [description, setDescription] = useState('');
   const [venue, setVenue] = useState('');
   const [datetime, setDatetime] = useState('');
+  const [timezone, setTimezone] = useState(() =>
+    typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC',
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -24,6 +27,7 @@ export default function NewEventPage() {
         description,
         venue,
         datetime: new Date(datetime).toISOString(),
+        timezone,
       });
       router.push(`/admin/events/${event._id}/seat-map`);
     } catch (err) {
@@ -56,6 +60,15 @@ export default function NewEventPage() {
               type="datetime-local"
               value={datetime}
               onChange={(e) => setDatetime(e.target.value)}
+              required
+            />
+          </div>
+          <div>
+            <label className="text-sm text-muted block mb-1">Venue Timezone (IANA)</label>
+            <Input
+              value={timezone}
+              onChange={(e) => setTimezone(e.target.value)}
+              placeholder="America/New_York"
               required
             />
           </div>

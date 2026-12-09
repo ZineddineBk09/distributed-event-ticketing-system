@@ -63,11 +63,26 @@ export const refreshTokenSchema = z.object({
   refreshToken: z.string().min(1),
 });
 
+function isValidIanaTimeZone(tz: string): boolean {
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const createEventSchema = z.object({
   title: z.string().min(1),
   description: z.string().min(1),
   venue: z.string().min(1),
   datetime: z.string().datetime(),
+  timezone: z
+    .string()
+    .min(1)
+    .refine(isValidIanaTimeZone, 'Invalid IANA timezone')
+    .optional()
+    .default('UTC'),
   images: z.array(z.string().url()).optional().default([]),
 });
 
@@ -106,6 +121,14 @@ export const initInventorySchema = z.object({
 
 export const verifyTicketSchema = z.object({
   qrToken: z.string().min(10),
+});
+
+export const joinWaitlistSchema = z.object({
+  email: z.string().email().optional(),
+});
+
+export const transferTicketSchema = z.object({
+  recipientUserId: z.string().uuid(),
 });
 
 export type RegisterInput = z.infer<typeof registerSchema>;

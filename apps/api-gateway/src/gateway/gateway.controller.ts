@@ -382,6 +382,96 @@ export class GatewayController {
     return this.send(res, await this.proxy.forward('order', 'GET', '/orders', { user: req.user }));
   }
 
+  @Post('orders/:id/cancel')
+  async cancelOrder(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    return this.send(
+      res,
+      await this.proxy.forward('order', 'POST', `/orders/${id}/cancel`, { user: req.user }),
+    );
+  }
+
+  @Post('events/:eventId/waitlist')
+  async joinWaitlist(
+    @Req() req: AuthedRequest,
+    @Param('eventId') eventId: string,
+    @Body() body: Record<string, unknown>,
+    @Res() res: Response,
+  ) {
+    return this.send(
+      res,
+      await this.proxy.forward('order', 'POST', `/events/${eventId}/waitlist`, {
+        body: { email: body?.email ?? req.user?.email },
+        user: req.user,
+      }),
+    );
+  }
+
+  @Get('tickets/me')
+  async myTickets(@Req() req: AuthedRequest, @Res() res: Response) {
+    return this.send(
+      res,
+      await this.proxy.forward('order', 'GET', '/tickets/me', { user: req.user }),
+    );
+  }
+
+  @Post('tickets/:id/transfer')
+  async transferTicket(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res() res: Response,
+  ) {
+    return this.send(
+      res,
+      await this.proxy.forward('order', 'POST', `/tickets/${id}/transfer`, {
+        body,
+        user: req.user,
+      }),
+    );
+  }
+
+  @Get('organizer/events/:eventId/analytics')
+  async eventAnalytics(
+    @Req() req: AuthedRequest,
+    @Param('eventId') eventId: string,
+    @Res() res: Response,
+  ) {
+    this.assertOrganizerRole(req.user);
+    return this.send(
+      res,
+      await this.proxy.forward('order', 'GET', `/organizer/events/${eventId}/analytics`, {
+        user: req.user,
+      }),
+    );
+  }
+
+  @Get('organizer/events/:eventId/attendees.csv')
+  async attendeesCsv(
+    @Req() req: AuthedRequest,
+    @Param('eventId') eventId: string,
+    @Res() res: Response,
+  ) {
+    this.assertOrganizerRole(req.user);
+    const result = await this.proxy.forward(
+      'order',
+      'GET',
+      `/organizer/events/${eventId}/attendees.csv`,
+      { user: req.user },
+    );
+    if (result.status === 200) {
+      return res
+        .status(200)
+        .type('text/csv; charset=utf-8')
+        .setHeader('Content-Disposition', `attachment; filename="attendees-${eventId}.csv"`)
+        .send(result.data);
+    }
+    return this.send(res, result);
+  }
+
   @Public()
   @All('stripe/webhook')
   async stripeWebhook(

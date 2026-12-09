@@ -17,6 +17,12 @@ export default function ManageEventPage() {
     queryFn: () => organizerApi.get(id),
   });
 
+  const { data: analytics } = useQuery({
+    queryKey: ['organizer-analytics', id],
+    queryFn: () => organizerApi.analytics(id),
+    enabled: !!event && event.status !== 'draft',
+  });
+
   async function handlePublish() {
     setLoading('publish');
     setMessage('');
@@ -63,7 +69,38 @@ export default function ManageEventPage() {
       <Card className="space-y-4">
         <p>{event.description}</p>
         <p><strong>Venue:</strong> {event.venue}</p>
-        <p><strong>Date:</strong> {new Date(event.datetime).toLocaleString()}</p>
+        <p>
+          <strong>Date:</strong>{' '}
+          {new Date(event.datetime).toLocaleString(undefined, {
+            timeZone: event.timezone || 'UTC',
+          })}{' '}
+          ({event.timezone || 'UTC'})
+        </p>
+
+        {analytics && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+            <div className="bg-background/60 rounded p-3">
+              <div className="text-xs text-muted">Sold</div>
+              <div className="text-lg font-bold">
+                {analytics.sold} / {analytics.totalSeats}
+              </div>
+            </div>
+            <div className="bg-background/60 rounded p-3">
+              <div className="text-xs text-muted">Revenue</div>
+              <div className="text-lg font-bold">
+                ${(analytics.grossRevenueCents / 100).toFixed(2)}
+              </div>
+            </div>
+            <div className="bg-background/60 rounded p-3">
+              <div className="text-xs text-muted">Orders</div>
+              <div className="text-lg font-bold">{analytics.confirmedOrders}</div>
+            </div>
+            <div className="bg-background/60 rounded p-3">
+              <div className="text-xs text-muted">Checked In</div>
+              <div className="text-lg font-bold">{analytics.checkedInTickets}</div>
+            </div>
+          </div>
+        )}
 
         {message && (
           <p className={`text-sm ${message.includes('failed') || message.includes('Failed') ? 'text-red-400' : 'text-emerald-400'}`}>

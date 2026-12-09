@@ -8,6 +8,7 @@ import { InventoryModule } from './inventory/inventory.module';
 import { CheckoutModule } from './checkout/checkout.module';
 import { OrdersModule } from './orders/orders.module';
 import { TicketsModule } from './tickets/tickets.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { WebsocketModule } from './websocket/websocket.module';
 import { InternalAuthGuard } from './auth/internal-auth.guard';
 import { HealthController } from './health.controller';
@@ -24,6 +25,7 @@ import { HealthController } from './health.controller';
     }),
     PrismaModule,
     RedisModule,
+    NotificationsModule,
     WebsocketModule,
     InventoryModule,
     CheckoutModule,

@@ -1,10 +1,11 @@
 'use client';
 
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'next/navigation';
 import { ordersApi } from '@/lib/api';
 import { useAuthStore } from '@/lib/store';
-import { Card } from '@/components/ui';
+import { Button, Card } from '@/components/ui';
 import Link from 'next/link';
 
 export default function OrdersContent() {
@@ -12,8 +13,9 @@ export default function OrdersContent() {
   const searchParams = useSearchParams();
   const pendingOrderId = searchParams.get('orderId');
   const isPendingReturn = searchParams.get('pending') === '1';
+  const [actionMsg, setActionMsg] = useState('');
 
-  const { data: orders, isLoading } = useQuery({
+  const { data: orders, isLoading, refetch } = useQuery({
     queryKey: ['orders'],
     queryFn: ordersApi.list,
     enabled: !!user,
@@ -69,6 +71,7 @@ export default function OrdersContent() {
           </div>
         )}
       {isLoading && <p className="text-muted">Loading orders...</p>}
+      {actionMsg && <p className="text-sm text-accent mb-3">{actionMsg}</p>}
       <div className="space-y-4">
         {orders?.map((order) => (
           <Card key={order.id}>
@@ -96,7 +99,25 @@ export default function OrdersContent() {
                 </li>
               ))}
             </ul>
-            <p className="font-semibold">Total: ${order.total}</p>
+            <div className="flex items-center justify-between">
+              <p className="font-semibold">Total: ${order.total}</p>
+              {(order.status === 'confirmed' || order.status === 'awaiting_payment') && (
+                <Button
+                  variant="secondary"
+                  onClick={async () => {
+                    try {
+                      await ordersApi.cancel(order.id);
+                      setActionMsg(`Order #${order.id.slice(0, 8)} cancelled/refunded.`);
+                      refetch();
+                    } catch (err) {
+                      setActionMsg(err instanceof Error ? err.message : 'Cancellation failed');
+                    }
+                  }}
+                >
+                  {order.status === 'confirmed' ? 'Request Refund' : 'Cancel'}
+                </Button>
+              )}
+            </div>
             {order.tickets && order.tickets.length > 0 && (
               <div className="mt-3 pt-3 border-t border-border space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted">

@@ -14,6 +14,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StripeService } from './stripe.service';
 import { SeatEventsService } from '../events/seat-events.service';
 import { TicketsService } from '../tickets/tickets.service';
+import { NotificationService } from '../notifications/notification.service';
 import { SkipInternalAuth } from '../auth/internal-auth.guard';
 
 @Controller('stripe')
@@ -25,6 +26,7 @@ export class StripeWebhookController {
     private prisma: PrismaService,
     private seatEvents: SeatEventsService,
     private ticketsService?: TicketsService,
+    private notifications?: NotificationService,
   ) {}
 
   @SkipInternalAuth()
@@ -147,6 +149,14 @@ export class StripeWebhookController {
         eventId: order.eventId,
         userId: order.userId,
         items: order.items,
+      });
+    }
+
+    if (this.notifications) {
+      await this.notifications.send({
+        type: 'order.confirmed',
+        recipientUserId: order.userId,
+        data: { orderId: order.id, eventId: order.eventId, seatCount: seatIds.length },
       });
     }
 

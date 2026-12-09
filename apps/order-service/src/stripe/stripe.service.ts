@@ -88,6 +88,14 @@ export class StripeService implements OnModuleInit {
     }
   }
 
+  async refundPaymentIntent(paymentIntentId: string, idempotencyKey?: string): Promise<void> {
+    if (!this.stripe || paymentIntentId.startsWith('pi_mock_')) return;
+    await this.stripe.refunds.create(
+      { payment_intent: paymentIntentId },
+      idempotencyKey ? { idempotencyKey } : undefined,
+    );
+  }
+
   constructWebhookEvent(payload: Buffer, signature: string): Stripe.Event {
     if (!this.stripe || !this.webhookSecret) {
       throw new BadRequestException('Stripe webhook verification is not configured');

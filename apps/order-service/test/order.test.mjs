@@ -8,6 +8,7 @@ import { StripeWebhookController } from '../dist/stripe/stripe.webhook.controlle
 import { SeatsGateway } from '../dist/websocket/seats.gateway.js';
 import { SeatEventsService } from '../dist/events/seat-events.service.js';
 import { TicketsService } from '../dist/tickets/tickets.service.js';
+import { OrdersService } from '../dist/orders/orders.service.js';
 
 test('InventoryService.holdSeat handles string SEAT_HOLD_TTL and rejects sold/reserved/held seats', async () => {
   const published = [];
@@ -511,4 +512,75 @@ test('TicketsService signs, verifies, and atomically redeems single-use QR ticke
   assert.equal(first.seatId, 's1');
 
   await assert.rejects(() => svc.verifyAndCheckIn(storedToken, 'staff-1'), /already checked in/);
+});
+
+test('TicketsService.transferTicket rotates qrToken and OrdersService.cancelOrRefundOrder refunds & notifies waitlist', async () => {
+  let updatedTicketData;
+  const ticketSvc = new TicketsService(
+    {
+      ticket: {
+        findUnique: async () => ({
+          id: 't1',
+          eventId: 'e1',
+          seatId: 's1',
+          userId: updatedTicketData?.userId ?? 'u1',
+          qrToken: updatedTicketData?.qrToken ?? 'v1.old.sig',
+          checkedInAt: null,
+          order: { status: 'confirmed' },
+        }),
+        updateMany: async ({ data }) => {
+          updatedTicketData = data;
+          return { count: 1 };
+        },
+      },
+    },
+    {
+      get: (k) => (k === 'TICKET_SIGNING_SECRET' ? 'ticket-secret-min-32-characters-long' : undefined),
+    },
+  );
+
+  const transferred = await ticketSvc.transferTicket('t1', 'u1', 'u2');
+  assert.equal(transferred.userId, 'u2');
+  assert.notEqual(transferred.qrToken, 'v1.old.sig');
+
+  let refundedPi;
+  const notifications = [];
+  const ordersSvc = new OrdersService(
+    {
+      order: {
+        findUnique: async () => ({
+          id: 'o1',
+          userId: 'u1',
+          eventId: 'e1',
+          status: 'confirmed',
+          stripePaymentIntentId: 'pi_123',
+          items: [{ seatId: 's1' }],
+          tickets: [{ checkedInAt: null }],
+        }),
+      },
+      waitlistEntry: {
+        findMany: async () => [{ id: 'w1', userId: 'u3', email: 'wait@example.com' }],
+        updateMany: async () => ({ count: 1 }),
+      },
+      $transaction: async (fn) =>
+        fn({
+          order: { update: async () => ({ id: 'o1', status: 'cancelled' }) },
+          ticket: { deleteMany: async () => ({ count: 1 }) },
+          seatInventory: { updateMany: async () => ({ count: 1 }) },
+        }),
+    },
+    {
+      refundPaymentIntent: async (pi) => {
+        refundedPi = pi;
+      },
+    },
+    { publishSeatUpdate: async () => {} },
+    { send: async (n) => notifications.push(n) },
+  );
+
+  const cancelled = await ordersSvc.cancelOrRefundOrder('o1', 'u1');
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal(refundedPi, 'pi_123');
+  assert.equal(notifications.some((n) => n.type === 'order.refunded'), true);
+  assert.equal(notifications.some((n) => n.type === 'waitlist.available'), true);
 });

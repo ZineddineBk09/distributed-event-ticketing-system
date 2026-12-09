@@ -128,6 +128,14 @@ export const checkoutApi = {
 
 export const ordersApi = {
   list: () => api<Order[]>('/orders'),
+  cancel: (orderId: string) => api<Order>(`/orders/${orderId}/cancel`, { method: 'POST' }),
+  transferTicket: (ticketId: string, recipientUserId: string) =>
+    api<TicketPass>(`/tickets/${ticketId}/transfer`, {
+      method: 'POST',
+      body: JSON.stringify({ recipientUserId }),
+    }),
+  joinWaitlist: (eventId: string) =>
+    api<{ id: string }>(`/events/${eventId}/waitlist`, { method: 'POST', body: JSON.stringify({}) }),
 };
 
 export const checkinApi = {
@@ -148,8 +156,16 @@ export const checkinApi = {
 export const organizerApi = {
   list: () => api<EventDetail[]>('/organizer/events'),
   get: (id: string) => api<EventDetail>(`/organizer/events/${id}`),
-  create: (data: { title: string; description: string; venue: string; datetime: string }) =>
+  create: (data: {
+    title: string;
+    description: string;
+    venue: string;
+    datetime: string;
+    timezone?: string;
+  }) =>
     api<EventDetail>('/organizer/events', { method: 'POST', body: JSON.stringify(data) }),
+  analytics: (eventId: string) =>
+    api<EventAnalytics>(`/organizer/events/${eventId}/analytics`),
   update: (id: string, data: Partial<{ title: string; description: string; venue: string; datetime: string }>) =>
     api<EventDetail>(`/organizer/events/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   updateSeatMap: (id: string, seatMap: SeatMapDefinition) =>
@@ -175,8 +191,21 @@ export interface EventSummary {
   description: string;
   venue: string;
   datetime: string;
+  timezone?: string;
   images: string[];
   status: string;
+}
+
+export interface EventAnalytics {
+  eventId: string;
+  totalSeats: number;
+  available: number;
+  held: number;
+  reserved: number;
+  sold: number;
+  confirmedOrders: number;
+  grossRevenueCents: number;
+  checkedInTickets: number;
 }
 
 export interface SeatMapDefinition {
