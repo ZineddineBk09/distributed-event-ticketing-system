@@ -22,5 +22,5 @@
       "@generated/prisma": ["./src/generated/prisma"]
     }
   },
-  "include": ["src/**/*", "prisma/**/*"]
+  "include": ["src/**/*"]
 }

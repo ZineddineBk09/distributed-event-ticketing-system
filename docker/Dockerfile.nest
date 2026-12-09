@@ -1,0 +1,34 @@
+# syntax=docker/dockerfile:1
+FROM node:22-alpine AS base
+RUN corepack enable && corepack prepare pnpm@10.33.4 --activate
+WORKDIR /app
+
+FROM base AS deps
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY packages/shared/package.json packages/shared/
+COPY apps/api-gateway/package.json apps/api-gateway/
+COPY apps/auth-service/package.json apps/auth-service/
+COPY apps/catalog-service/package.json apps/catalog-service/
+COPY apps/order-service/package.json apps/order-service/
+COPY apps/web/package.json apps/web/
+RUN pnpm install --frozen-lockfile
+
+FROM deps AS build
+ARG SERVICE
+COPY packages/shared packages/shared
+COPY apps/${SERVICE} apps/${SERVICE}
+RUN pnpm --filter @ticketing/shared build
+RUN if [ -f "apps/${SERVICE}/prisma/schema.prisma" ]; then pnpm --filter ${SERVICE} prisma generate; fi
+RUN pnpm --filter ${SERVICE} build
+
+FROM node:22-alpine AS runner
+ARG SERVICE
+ENV NODE_ENV=production
+WORKDIR /app
+RUN addgroup -g 1001 -S nodejs && adduser -S nestjs -u 1001
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/packages/shared ./packages/shared
+COPY --from=build /app/apps/${SERVICE} ./apps/${SERVICE}
+USER nestjs
+WORKDIR /app/apps/${SERVICE}
+CMD ["node", "dist/main"]

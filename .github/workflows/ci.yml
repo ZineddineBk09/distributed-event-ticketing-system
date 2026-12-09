@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL_AUTH: postgresql://auth:auth@localhost:5432/auth_db
+      DATABASE_URL_ORDER: postgresql://order:order@localhost:5432/order_db
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: ci-jwt-secret-min-32-characters-long
+      JWT_REFRESH_SECRET: ci-refresh-secret-min-32-characters-long
+      INTERNAL_SERVICE_SECRET: ci-internal-service-secret-32-chars-long
+
+    services:
+      postgres-order:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: order
+          POSTGRES_PASSWORD: order
+          POSTGRES_DB: order_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U order -d order_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma clients
+        run: pnpm db:generate
+
+      - name: Apply Order DB migrations
+        run: pnpm --filter order-service prisma migrate deploy
+
+      - name: Build all packages
+        run: pnpm build
+
+      - name: Run unit tests
+        run: pnpm test
+
+      - name: Lint
+        run: pnpm lint

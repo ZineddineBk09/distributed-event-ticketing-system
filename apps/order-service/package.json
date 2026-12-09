@@ -3,11 +3,12 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "build": "nest build",
+    "build": "nest build && cp -R src/generated dist/generated",
     "dev": "nest start --watch",
     "start": "node dist/main",
     "prisma": "prisma",
-    "seed": "echo 'Order service uses catalog publish for inventory'"
+    "seed": "echo 'Order service uses catalog publish for inventory'",
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@nestjs/bullmq": "^10.2.3",

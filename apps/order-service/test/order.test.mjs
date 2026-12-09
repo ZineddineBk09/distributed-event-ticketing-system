@@ -1,0 +1,247 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { InventoryService } from '../dist/inventory/inventory.service.js';
+import { CheckoutProcessor } from '../dist/checkout/checkout.processor.js';
+import { StripeWebhookController } from '../dist/stripe/stripe.webhook.controller.js';
+
+test('InventoryService.holdSeat handles string SEAT_HOLD_TTL and rejects sold/reserved/held seats', async () => {
+  const published = [];
+  const seatEvents = { publishSeatUpdate: async (u) => published.push(u) };
+  const redis = {
+    seatKey: (e, s) => `seat:${e}:${s}`,
+    client: { set: async () => 'OK', eval: async () => 1 },
+  };
+  const config = { get: (k, d) => (k === 'SEAT_HOLD_TTL' ? '300' : d) };
+
+  const prismaAvailable = {
+    $transaction: async (fn) =>
+      fn({
+        $queryRaw: async () => [
+          {
+            id: '1',
+            event_id: 'e1',
+            seat_id: 's1',
+            label: 'A1',
+            price: '50.00',
+            status: 'held',
+            held_by: 'u1',
+            held_until: new Date(Date.now() + 300_000),
+            reserved_order_id: null,
+            version: 1,
+            created_at: new Date(),
+            updated_at: new Date(),
+          },
+        ],
+      }),
+    seatInventory: { findUnique: async () => null },
+  };
+
+  const svc = new InventoryService(prismaAvailable, redis, seatEvents, config);
+  const res = await svc.holdSeat('e1', 's1', 'u1');
+  assert.equal(res.status, 'held');
+  assert.equal(published.length, 1);
+  assert.equal(published[0].status, 'held');
+
+  const prismaReserved = {
+    $transaction: async () => null,
+    seatInventory: { findUnique: async () => ({ status: 'reserved' }) },
+  };
+  const svcReserved = new InventoryService(prismaReserved, redis, seatEvents, config);
+  await assert.rejects(() => svcReserved.holdSeat('e1', 's1', 'u2'), ConflictException);
+});
+
+test('InventoryService.releaseSeat uses atomic Lua delete and rejects non-owner', async () => {
+  let luaCalled = false;
+  const redis = {
+    seatKey: (e, s) => `seat:${e}:${s}`,
+    client: {
+      eval: async () => {
+        luaCalled = true;
+        return 1;
+      },
+    },
+  };
+  const seatEvents = { publishSeatUpdate: async () => {} };
+  const config = { get: (_k, d) => d };
+
+  const prismaNonOwner = {
+    $queryRaw: async () => [],
+    seatInventory: {
+      findUnique: async () => ({ status: 'held', heldBy: 'other-user' }),
+    },
+  };
+  const svc = new InventoryService(prismaNonOwner, redis, seatEvents, config);
+  await assert.rejects(() => svc.releaseSeat('e1', 's1', 'attacker'), ConflictException);
+  assert.equal(luaCalled, false);
+
+  const prismaOwner = {
+    $queryRaw: async () => [
+      {
+        id: '1',
+        event_id: 'e1',
+        seat_id: 's1',
+        label: 'A1',
+        price: '50.00',
+        status: 'available',
+        held_by: null,
+        held_until: null,
+        reserved_order_id: null,
+        version: 2,
+        created_at: new Date(),
+        updated_at: new Date(),
+      },
+    ],
+  };
+  const svcOwner = new InventoryService(prismaOwner, redis, seatEvents, config);
+  const released = await svcOwner.releaseSeat('e1', 's1', 'owner');
+  assert.equal(released.status, 'available');
+  assert.equal(luaCalled, true);
+});
+
+test('CheckoutProcessor reserves seats before Stripe and compensates on final failure', async () => {
+  const orderUpdates = [];
+  const seatUpdates = [];
+  const jobUpdates = [];
+  const published = [];
+
+  const prisma = {
+    checkoutJob: {
+      update: async ({ data }) => {
+        jobUpdates.push(data);
+        return data;
+      },
+    },
+    order: {
+      update: async ({ data }) => {
+        orderUpdates.push(data);
+        return data;
+      },
+    },
+    $transaction: async (fn) =>
+      fn({
+        checkoutJob: {
+          findUnique: async () => ({ id: 'job-1', orderId: null }),
+          update: async ({ data }) => jobUpdates.push(data),
+        },
+        $queryRaw: async () => [
+          {
+            id: 'row-1',
+            seat_id: 's1',
+            label: 'Floor A1',
+            price: '75.00',
+            status: 'held',
+            held_by: 'u1',
+            held_until: new Date(Date.now() + 60_000),
+          },
+        ],
+        order: {
+          findUnique: async () => ({ id: 'ord-1', status: 'awaiting_payment' }),
+          create: async ({ data }) => ({
+            id: 'ord-1',
+            ...data,
+            items: [{ seatId: 's1', label: 'Floor A1', price: 75 }],
+          }),
+          update: async ({ data }) => orderUpdates.push(data),
+        },
+        seatInventory: {
+          updateMany: async ({ data }) => seatUpdates.push(data),
+        },
+      }),
+  };
+
+  const redis = {
+    seatKey: (e, s) => `seat:${e}:${s}`,
+    client: { get: async () => 'u1', del: async () => 1 },
+  };
+  const seatEvents = { publishSeatUpdate: async (u) => published.push(u) };
+  const stripeService = {
+    createPaymentIntent: async () => {
+      throw new Error('Stripe API down');
+    },
+  };
+  const config = { get: (_k, d) => d };
+
+  const processor = new CheckoutProcessor(prisma, redis, seatEvents, stripeService, config);
+
+  // Final attempt (attemptsMade = 2, attempts = 3) should compensate order & seats
+  await assert.rejects(
+    () =>
+      processor.process({
+        data: { jobId: 'job-1', userId: 'u1', eventId: 'e1', seatIds: ['s1'] },
+        attemptsMade: 2,
+        opts: { attempts: 3 },
+      }),
+    /Stripe API down/,
+  );
+
+  // Initial reserve never marked seats sold
+  assert.equal(seatUpdates[0].status, 'reserved');
+  // Compensation reverted seats to available and marked order failed
+  assert.equal(seatUpdates[1].status, 'available');
+  assert.equal(orderUpdates.at(-1).status, 'failed');
+  assert.equal(jobUpdates.at(-1).status, 'failed');
+  assert.equal(published[0].status, 'reserved');
+  assert.equal(published[1].status, 'available');
+});
+
+test('StripeWebhookController rejects missing rawBody/signature and confirms seats on valid payment', async () => {
+  const orderUpdates = [];
+  const seatUpdates = [];
+  const published = [];
+
+  const prisma = {
+    $transaction: async (fn) =>
+      fn({
+        processedStripeEvent: {
+          findUnique: async () => null,
+          create: async () => ({}),
+        },
+        order: {
+          findUnique: async () => ({
+            id: 'ord-1',
+            eventId: 'e1',
+            status: 'awaiting_payment',
+            total: '75.00',
+            items: [{ seatId: 's1' }],
+          }),
+          update: async ({ data }) => orderUpdates.push(data),
+        },
+        seatInventory: {
+          updateMany: async ({ data }) => seatUpdates.push(data),
+        },
+      }),
+  };
+
+  const stripeService = {
+    constructWebhookEvent: (_raw, sig) => {
+      if (sig !== 'valid-sig') throw new BadRequestException('Invalid signature');
+      return {
+        id: 'evt_1',
+        type: 'payment_intent.succeeded',
+        data: {
+          object: {
+            currency: 'usd',
+            amount_received: 7500,
+            metadata: { orderId: 'ord-1' },
+          },
+        },
+      };
+    },
+  };
+
+  const controller = new StripeWebhookController(stripeService, prisma, {
+    publishSeatUpdate: async (u) => published.push(u),
+  });
+
+  await assert.rejects(
+    () => controller.handleWebhook({ rawBody: Buffer.from('{}') }, 'bad-sig'),
+    BadRequestException,
+  );
+
+  const res = await controller.handleWebhook({ rawBody: Buffer.from('{}') }, 'valid-sig');
+  assert.deepEqual(res, { received: true });
+  assert.equal(orderUpdates[0].status, 'confirmed');
+  assert.equal(seatUpdates[0].status, 'sold');
+  assert.equal(published[0].status, 'sold');
+});

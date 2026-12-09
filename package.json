@@ -6,6 +6,7 @@
     "dev": "turbo dev",
     "build": "turbo build",
     "lint": "turbo lint",
+    "test": "turbo test",
     "db:migrate": "pnpm --filter auth-service prisma migrate deploy && pnpm --filter order-service prisma migrate deploy",
     "db:generate": "pnpm --filter auth-service prisma generate && pnpm --filter order-service prisma generate",
     "seed": "pnpm --filter auth-service seed && pnpm --filter catalog-service seed && pnpm --filter order-service seed",
