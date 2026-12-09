@@ -5,6 +5,7 @@ import { InventoryService } from '../dist/inventory/inventory.service.js';
 import { CheckoutProcessor } from '../dist/checkout/checkout.processor.js';
 import { StripeWebhookController } from '../dist/stripe/stripe.webhook.controller.js';
 import { SeatsGateway } from '../dist/websocket/seats.gateway.js';
+import { SeatEventsService } from '../dist/events/seat-events.service.js';
 
 test('InventoryService.holdSeat handles string SEAT_HOLD_TTL and rejects sold/reserved/held seats', async () => {
   const published = [];
@@ -310,4 +311,37 @@ test('InventoryService.getEventSeats masks heldBy for other users and SeatsGatew
   const privateMsg = emissions.find((e) => e.room === 'user:user-secret-1');
   assert.equal('heldBy' in publicMsg.payload, false);
   assert.equal(privateMsg.payload.isHeldByMe, true);
+});
+
+test('SeatEventsService broadcasts exactly once via Redis pub/sub without duplicate local emit', async () => {
+  let messageHandler;
+  let publishedPayloads = [];
+  let broadcastCalls = 0;
+
+  const redis = {
+    sub: {
+      subscribe: () => {},
+      on: (_evt, cb) => {
+        messageHandler = cb;
+      },
+    },
+    pub: {
+      publish: async (_channel, msg) => {
+        publishedPayloads.push(msg);
+        messageHandler('seat-events', msg);
+      },
+    },
+  };
+
+  const gateway = {
+    broadcastSeatUpdate: () => {
+      broadcastCalls++;
+    },
+  };
+
+  const seatEvents = new SeatEventsService(redis, gateway);
+  await seatEvents.publishSeatUpdate({ eventId: 'e1', seatId: 's1', status: 'held' });
+
+  assert.equal(publishedPayloads.length, 1);
+  assert.equal(broadcastCalls, 1);
 });

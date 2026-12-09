@@ -7,6 +7,8 @@ import { ReservationReaperService } from './reservation-reaper.service';
 import { InventoryModule } from '../inventory/inventory.module';
 import { StripeModule } from '../stripe/stripe.module';
 
+const workersEnabled = process.env.ORDER_ENABLE_WORKERS !== 'false';
+
 @Module({
   imports: [
     BullModule.registerQueue({ name: 'checkout' }, { name: 'reservation-reaper' }),
@@ -14,6 +16,9 @@ import { StripeModule } from '../stripe/stripe.module';
     StripeModule,
   ],
   controllers: [CheckoutController],
-  providers: [CheckoutService, CheckoutProcessor, ReservationReaperService],
+  providers: [
+    CheckoutService,
+    ...(workersEnabled ? [CheckoutProcessor, ReservationReaperService] : []),
+  ],
 })
 export class CheckoutModule {}

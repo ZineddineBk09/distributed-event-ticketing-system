@@ -6,6 +6,7 @@
     "build": "nest build && cp -R src/generated dist/generated",
     "dev": "nest start --watch",
     "start": "node dist/main",
+    "start:worker": "node dist/worker",
     "prisma": "prisma",
     "seed": "echo 'Order service uses catalog publish for inventory'",
     "test": "node --test test/*.test.mjs"
