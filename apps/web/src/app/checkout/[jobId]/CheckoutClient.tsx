@@ -11,7 +11,7 @@ import { Button, Card } from '@/components/ui';
 
 const stripePromise = STRIPE_KEY.startsWith('pk_') ? loadStripe(STRIPE_KEY) : null;
 
-function CheckoutForm({ orderId }: { orderId?: string }) {
+function StripeCheckoutForm({ orderId }: { orderId?: string }) {
   const stripe = useStripe();
   const elements = useElements();
   const router = useRouter();
@@ -41,48 +41,6 @@ function CheckoutForm({ orderId }: { orderId?: string }) {
     }
   }
 
-  if (IS_DEMO_API) {
-    return (
-      <Card>
-        <p className="text-sm text-muted mb-4">
-          Demo Payment Simulator — test a confirmed Stripe payment (issues QR passes) or a failed payment (releases reserved seats).
-        </p>
-        <div className="flex gap-3 flex-wrap">
-          <Button
-            onClick={() => {
-              if (orderId) completeDemoPayment(orderId, true);
-              router.push(ordersUrl);
-            }}
-          >
-            Pay & Confirm Order (Demo)
-          </Button>
-          <Button
-            variant="danger"
-            onClick={() => {
-              if (orderId) completeDemoPayment(orderId, false);
-              router.push(ordersUrl);
-            }}
-          >
-            Simulate Payment Failure
-          </Button>
-        </div>
-      </Card>
-    );
-  }
-
-  if (!stripePromise) {
-    return (
-      <Card>
-        <p className="text-muted mb-4">
-          Stripe publishable key not configured. Configure Stripe keys and webhooks to complete payment.
-        </p>
-        <Button variant="secondary" onClick={() => router.push(ordersUrl)}>
-          View Order Status
-        </Button>
-      </Card>
-    );
-  }
-
   return (
     <Card>
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -92,6 +50,38 @@ function CheckoutForm({ orderId }: { orderId?: string }) {
           {loading ? 'Processing...' : 'Pay Now'}
         </Button>
       </form>
+    </Card>
+  );
+}
+
+function DemoPaymentCard({ orderId }: { orderId?: string }) {
+  const router = useRouter();
+  const ordersUrl = orderId ? `/orders?orderId=${orderId}&pending=1` : '/orders?pending=1';
+
+  return (
+    <Card>
+      <p className="text-sm text-muted mb-4">
+        Demo Payment Simulator — test a confirmed Stripe payment (issues QR passes) or a failed payment (releases reserved seats).
+      </p>
+      <div className="flex gap-3 flex-wrap">
+        <Button
+          onClick={() => {
+            if (orderId) completeDemoPayment(orderId, true);
+            router.push(ordersUrl);
+          }}
+        >
+          Pay & Confirm Order (Demo)
+        </Button>
+        <Button
+          variant="danger"
+          onClick={() => {
+            if (orderId) completeDemoPayment(orderId, false);
+            router.push(ordersUrl);
+          }}
+        >
+          Simulate Payment Failure
+        </Button>
+      </div>
     </Card>
   );
 }
@@ -174,13 +164,29 @@ export default function CheckoutClient() {
         </Card>
       )}
 
-      {clientSecret && stripePromise && (
+      {clientSecret && IS_DEMO_API && <DemoPaymentCard orderId={orderId} />}
+
+      {clientSecret && !IS_DEMO_API && stripePromise && (
         <Elements stripe={stripePromise} options={{ clientSecret }}>
-          <CheckoutForm orderId={orderId} />
+          <StripeCheckoutForm orderId={orderId} />
         </Elements>
       )}
 
-      {clientSecret && !stripePromise && <CheckoutForm orderId={orderId} />}
+      {clientSecret && !IS_DEMO_API && !stripePromise && (
+        <Card>
+          <p className="text-muted mb-4">
+            Stripe publishable key not configured. Configure Stripe keys and webhooks to complete payment.
+          </p>
+          <Button
+            variant="secondary"
+            onClick={() =>
+              router.push(orderId ? `/orders?orderId=${orderId}&pending=1` : '/orders?pending=1')
+            }
+          >
+            View Order Status
+          </Button>
+        </Card>
+      )}
     </div>
   );
 }

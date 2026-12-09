@@ -52,7 +52,7 @@ export function Navbar() {
               onClick={logout}
               className="px-3 py-1.5 rounded-md bg-border hover:bg-border/80 transition"
             >
-              Logout ({user.name.split(' ')[0]})
+              Logout ({user.name})
             </button>
           ) : (
             <Link
