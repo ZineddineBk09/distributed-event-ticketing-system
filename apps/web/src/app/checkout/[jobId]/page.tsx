@@ -5,7 +5,8 @@ import { useParams, useRouter } from 'next/navigation';
 import { loadStripe } from '@stripe/stripe-js';
 import { Elements, PaymentElement, useStripe, useElements } from '@stripe/react-stripe-js';
 import { checkoutApi } from '@/lib/api';
-import { STRIPE_KEY } from '@/lib/config';
+import { IS_DEMO_API, STRIPE_KEY } from '@/lib/config';
+import { completeDemoPayment } from '@/lib/demo-api';
 import { Button, Card } from '@/components/ui';
 
 const stripePromise = STRIPE_KEY.startsWith('pk_') ? loadStripe(STRIPE_KEY) : null;
@@ -38,6 +39,35 @@ function CheckoutForm({ orderId }: { orderId?: string }) {
     } else {
       router.push(ordersUrl);
     }
+  }
+
+  if (IS_DEMO_API) {
+    return (
+      <Card>
+        <p className="text-sm text-muted mb-4">
+          Demo Payment Simulator — test a confirmed Stripe payment (issues QR passes) or a failed payment (releases reserved seats).
+        </p>
+        <div className="flex gap-3 flex-wrap">
+          <Button
+            onClick={() => {
+              if (orderId) completeDemoPayment(orderId, true);
+              router.push(ordersUrl);
+            }}
+          >
+            Pay & Confirm Order (Demo)
+          </Button>
+          <Button
+            variant="danger"
+            onClick={() => {
+              if (orderId) completeDemoPayment(orderId, false);
+              router.push(ordersUrl);
+            }}
+          >
+            Simulate Payment Failure
+          </Button>
+        </div>
+      </Card>
+    );
   }
 
   if (!stripePromise) {

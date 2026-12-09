@@ -1,0 +1,11 @@
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+[build]
+  base = "apps/web"
+  command = "pnpm --filter @ticketing/shared build && pnpm build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+  NEXT_PUBLIC_DEMO_API = "true"
+  NEXT_PUBLIC_DEMO_MODE = "true"

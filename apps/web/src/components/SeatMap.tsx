@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
 import clsx from 'clsx';
-import { WS_URL } from '@/lib/config';
+import { IS_DEMO_API, WS_URL } from '@/lib/config';
+import { DEMO_SEAT_CHANNEL } from '@/lib/demo-api';
 import type { EventDetail, SeatInventory } from '@/lib/api';
 import { useAuthStore } from '@/lib/store';
 import { SeatStatus } from '@ticketing/shared';
@@ -41,40 +42,46 @@ export function SeatMap({ event, seats, userId, onSeatClick, onSeatsUpdate }: Se
   }, [seats]);
 
   useEffect(() => {
+    const applyUpdate = (update: {
+      eventId: string;
+      seatId: string;
+      status: SeatStatus;
+      heldBy?: string;
+      isHeldByMe?: boolean;
+      heldUntil?: string;
+    }) => {
+      if (update.eventId !== event._id) return;
+      setLocalSeats((prev) => {
+        const next = new Map(prev);
+        const existing = next.get(update.seatId);
+        if (existing) {
+          const isMine = Boolean(update.isHeldByMe || (userId && update.heldBy === userId));
+          next.set(update.seatId, {
+            ...existing,
+            status: update.status as SeatInventory['status'],
+            heldBy: isMine ? (update.heldBy ?? userId ?? null) : null,
+            isHeldByMe: isMine,
+            heldUntil: update.heldUntil ?? null,
+          });
+        }
+        return next;
+      });
+      onSeatsUpdate();
+    };
+
+    if (IS_DEMO_API) {
+      if (typeof BroadcastChannel === 'undefined') return;
+      const channel = new BroadcastChannel(DEMO_SEAT_CHANNEL);
+      channel.onmessage = (evt) => applyUpdate(evt.data);
+      return () => channel.close();
+    }
+
     const socket: Socket = io(WS_URL, {
       transports: ['websocket'],
       auth: accessToken ? { token: accessToken } : undefined,
     });
     socket.emit('join-event', { eventId: event._id });
-
-    socket.on(
-      'seat:update',
-      (update: {
-        eventId: string;
-        seatId: string;
-        status: SeatStatus;
-        heldBy?: string;
-        isHeldByMe?: boolean;
-        heldUntil?: string;
-      }) => {
-        setLocalSeats((prev) => {
-          const next = new Map(prev);
-          const existing = next.get(update.seatId);
-          if (existing) {
-            const isMine = Boolean(update.isHeldByMe || (userId && update.heldBy === userId));
-            next.set(update.seatId, {
-              ...existing,
-              status: update.status as SeatInventory['status'],
-              heldBy: isMine ? (update.heldBy ?? userId ?? null) : null,
-              isHeldByMe: isMine,
-              heldUntil: update.heldUntil ?? null,
-            });
-          }
-          return next;
-        });
-        onSeatsUpdate();
-      },
-    );
+    socket.on('seat:update', applyUpdate);
 
     return () => {
       socket.emit('leave-event', { eventId: event._id });

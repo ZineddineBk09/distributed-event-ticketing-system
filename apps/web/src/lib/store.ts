@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { ApiUser } from './api';
-import { API_URL } from './config';
+import { API_URL, IS_DEMO_API } from './config';
 
 interface AuthState {
   user: ApiUser | null;
@@ -34,7 +34,7 @@ export const useAuthStore = create<AuthState>()(
       },
       logout: () => {
         const refreshToken = get().refreshToken ?? (typeof window !== 'undefined' ? localStorage.getItem('refreshToken') : null);
-        if (refreshToken && typeof window !== 'undefined') {
+        if (!IS_DEMO_API && refreshToken && typeof window !== 'undefined') {
           fetch(`${API_URL}/auth/logout`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },

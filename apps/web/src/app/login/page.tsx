@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { authApi } from '@/lib/api';
+import { IS_DEMO_MODE } from '@/lib/config';
 import { useAuthStore } from '@/lib/store';
 import { Button, Card, Input } from '@/components/ui';
 
@@ -14,14 +15,12 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const showDemoHint = process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function loginWith(loginEmail: string, loginPassword: string) {
     setLoading(true);
     setError('');
     try {
-      const res = await authApi.login(email, password);
+      const res = await authApi.login(loginEmail, loginPassword);
       setAuth(res.user, res.tokens.accessToken, res.tokens.refreshToken);
       router.push('/');
     } catch (err) {
@@ -29,6 +28,11 @@ export default function LoginPage() {
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    await loginWith(email, password);
   }
 
   return (
@@ -54,10 +58,38 @@ export default function LoginPage() {
             {loading ? 'Signing in...' : 'Sign In'}
           </Button>
         </form>
-        {showDemoHint && (
-          <p className="text-sm text-muted mt-4 text-center">
-            Demo: buyer@ / organizer@ / admin@ticketing.dev — password123
-          </p>
+        {IS_DEMO_MODE && (
+          <div className="mt-4 pt-4 border-t border-border space-y-2">
+            <p className="text-xs text-muted text-center">
+              Quick Demo Login (password: <code className="text-foreground">password123</code>)
+            </p>
+            <div className="grid grid-cols-3 gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={loading}
+                onClick={() => loginWith('buyer@ticketing.dev', 'password123')}
+              >
+                Buyer
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={loading}
+                onClick={() => loginWith('organizer@ticketing.dev', 'password123')}
+              >
+                Organizer
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={loading}
+                onClick={() => loginWith('admin@ticketing.dev', 'password123')}
+              >
+                Admin
+              </Button>
+            </div>
+          </div>
         )}
         <p className="text-sm text-center mt-2">
           <Link href="/register" className="text-accent hover:underline">
