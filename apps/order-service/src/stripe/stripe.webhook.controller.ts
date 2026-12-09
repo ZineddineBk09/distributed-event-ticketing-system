@@ -13,6 +13,7 @@ import { SeatStatus } from '@ticketing/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { StripeService } from './stripe.service';
 import { SeatEventsService } from '../events/seat-events.service';
+import { TicketsService } from '../tickets/tickets.service';
 import { SkipInternalAuth } from '../auth/internal-auth.guard';
 
 @Controller('stripe')
@@ -23,6 +24,7 @@ export class StripeWebhookController {
     private stripeService: StripeService,
     private prisma: PrismaService,
     private seatEvents: SeatEventsService,
+    private ticketsService?: TicketsService,
   ) {}
 
   @SkipInternalAuth()
@@ -138,6 +140,15 @@ export class StripeWebhookController {
         version: { increment: 1 },
       },
     });
+
+    if (this.ticketsService) {
+      await this.ticketsService.issueTicketsForOrder(tx, {
+        id: order.id,
+        eventId: order.eventId,
+        userId: order.userId,
+        items: order.items,
+      });
+    }
 
     return seatIds.map((seatId) => ({
       eventId: order.eventId,

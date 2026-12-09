@@ -67,6 +67,7 @@ model Order {
   createdAt             DateTime    @default(now()) @map("created_at")
   updatedAt             DateTime    @updatedAt @map("updated_at")
   items                 OrderItem[]
+  tickets               Ticket[]
 
   @@index([userId])
   @@index([eventId])
@@ -115,6 +116,25 @@ model PromoCode {
   createdAt  DateTime  @default(now()) @map("created_at")
 
   @@map("promo_codes")
+}
+
+model Ticket {
+  id          String    @id @default(uuid())
+  orderId     String    @map("order_id")
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  eventId     String    @map("event_id")
+  userId      String    @map("user_id")
+  seatId      String    @map("seat_id")
+  label       String
+  qrToken     String    @unique @map("qr_token")
+  checkedInAt DateTime? @map("checked_in_at")
+  checkedInBy String?   @map("checked_in_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@unique([orderId, seatId])
+  @@index([userId])
+  @@index([eventId])
+  @@map("tickets")
 }
 
 model ProcessedStripeEvent {

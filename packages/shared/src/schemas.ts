@@ -104,6 +104,10 @@ export const initInventorySchema = z.object({
   seatMap: seatMapSchema,
 });
 
+export const verifyTicketSchema = z.object({
+  qrToken: z.string().min(10),
+});
+
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type UpdateUserRoleInput = z.infer<typeof updateUserRoleSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;

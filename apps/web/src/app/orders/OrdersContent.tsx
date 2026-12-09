@@ -97,6 +97,33 @@ export default function OrdersContent() {
               ))}
             </ul>
             <p className="font-semibold">Total: ${order.total}</p>
+            {order.tickets && order.tickets.length > 0 && (
+              <div className="mt-3 pt-3 border-t border-border space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                  Entry Passes
+                </p>
+                {order.tickets.map((ticket) => (
+                  <div
+                    key={ticket.id}
+                    className="flex items-center justify-between gap-3 bg-background/60 rounded p-2 text-xs"
+                  >
+                    <div>
+                      <span className="font-medium">{ticket.label}</span>
+                      <p className="text-muted font-mono truncate max-w-xs">{ticket.qrToken}</p>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded ${
+                        ticket.checkedInAt
+                          ? 'bg-zinc-800 text-zinc-400'
+                          : 'bg-emerald-900/40 text-emerald-300'
+                      }`}
+                    >
+                      {ticket.checkedInAt ? 'Checked In' : 'Valid'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </Card>
         ))}
         {orders?.length === 0 && (

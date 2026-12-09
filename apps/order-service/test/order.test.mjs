@@ -7,6 +7,7 @@ import { CheckoutProcessor } from '../dist/checkout/checkout.processor.js';
 import { StripeWebhookController } from '../dist/stripe/stripe.webhook.controller.js';
 import { SeatsGateway } from '../dist/websocket/seats.gateway.js';
 import { SeatEventsService } from '../dist/events/seat-events.service.js';
+import { TicketsService } from '../dist/tickets/tickets.service.js';
 
 test('InventoryService.holdSeat handles string SEAT_HOLD_TTL and rejects sold/reserved/held seats', async () => {
   const published = [];
@@ -472,4 +473,42 @@ test('CheckoutService deduplicates by idempotencyKey and CheckoutProcessor compu
   assert.equal(createdOrder.feeCents, 400);
   assert.equal(createdOrder.taxCents, 840);
   assert.equal(chargedAmount, 9240);
+});
+
+test('TicketsService signs, verifies, and atomically redeems single-use QR tickets', async () => {
+  let checkedIn = false;
+  let storedToken = '';
+  const prisma = {
+    ticket: {
+      updateMany: async ({ where }) => {
+        if (where.qrToken === storedToken && !checkedIn) {
+          checkedIn = true;
+          return { count: 1 };
+        }
+        return { count: 0 };
+      },
+      findUnique: async () => ({
+        id: 't1',
+        eventId: 'e1',
+        seatId: 's1',
+        label: 'Floor A1',
+        qrToken: storedToken,
+        checkedInAt: checkedIn ? new Date() : null,
+        order: { status: 'confirmed' },
+      }),
+    },
+  };
+
+  const svc = new TicketsService(prisma, {
+    get: (k) => (k === 'TICKET_SIGNING_SECRET' ? 'ticket-secret-min-32-characters-long' : undefined),
+  });
+
+  storedToken = svc.signTicketToken({ ticketId: 't1', eventId: 'e1', seatId: 's1' });
+  assert.equal(svc.verifyTicketToken(`${storedToken}tampered`), null);
+
+  const first = await svc.verifyAndCheckIn(storedToken, 'staff-1');
+  assert.equal(first.valid, true);
+  assert.equal(first.seatId, 's1');
+
+  await assert.rejects(() => svc.verifyAndCheckIn(storedToken, 'staff-1'), /already checked in/);
 });

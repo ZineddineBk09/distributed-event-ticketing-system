@@ -30,9 +30,14 @@ export default function AdminDashboard() {
     <div>
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-2xl font-bold">Organizer Dashboard</h1>
-        <Link href="/admin/events/new">
-          <Button>Create Event</Button>
-        </Link>
+        <div className="flex gap-2">
+          <Link href="/admin/checkin">
+            <Button variant="secondary">Gate Check-In</Button>
+          </Link>
+          <Link href="/admin/events/new">
+            <Button>Create Event</Button>
+          </Link>
+        </div>
       </div>
 
       {isLoading && <p className="text-muted">Loading...</p>}

@@ -7,6 +7,7 @@ import { RedisModule } from './redis/redis.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { CheckoutModule } from './checkout/checkout.module';
 import { OrdersModule } from './orders/orders.module';
+import { TicketsModule } from './tickets/tickets.module';
 import { WebsocketModule } from './websocket/websocket.module';
 import { InternalAuthGuard } from './auth/internal-auth.guard';
 import { HealthController } from './health.controller';
@@ -27,6 +28,7 @@ import { HealthController } from './health.controller';
     InventoryModule,
     CheckoutModule,
     OrdersModule,
+    TicketsModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: InternalAuthGuard }],

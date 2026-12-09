@@ -10,7 +10,7 @@ export class OrdersController {
     if (!userId) throw new UnauthorizedException('Not authenticated');
     return this.prisma.order.findMany({
       where: { userId },
-      include: { items: true },
+      include: { items: true, tickets: true },
       orderBy: { createdAt: 'desc' },
     });
   }

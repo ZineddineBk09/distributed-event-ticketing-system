@@ -130,6 +130,21 @@ export const ordersApi = {
   list: () => api<Order[]>('/orders'),
 };
 
+export const checkinApi = {
+  verify: (qrToken: string) =>
+    api<{
+      valid: boolean;
+      ticketId: string;
+      eventId: string;
+      seatId: string;
+      label: string;
+      checkedInAt: string;
+    }>('/checkin/verify', {
+      method: 'POST',
+      body: JSON.stringify({ qrToken }),
+    }),
+};
+
 export const organizerApi = {
   list: () => api<EventDetail[]>('/organizer/events'),
   get: (id: string) => api<EventDetail>(`/organizer/events/${id}`),
@@ -201,6 +216,14 @@ export interface CheckoutJob {
   errorMessage?: string;
 }
 
+export interface TicketPass {
+  id: string;
+  seatId: string;
+  label: string;
+  qrToken: string;
+  checkedInAt?: string | null;
+}
+
 export interface Order {
   id: string;
   eventId: string;
@@ -208,4 +231,5 @@ export interface Order {
   total: string;
   createdAt: string;
   items: Array<{ seatId: string; label: string; price: string }>;
+  tickets?: TicketPass[];
 }

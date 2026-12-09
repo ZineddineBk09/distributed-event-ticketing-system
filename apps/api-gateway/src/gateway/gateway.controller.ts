@@ -353,6 +353,18 @@ export class GatewayController {
     );
   }
 
+  @Post('checkin/verify')
+  async verifyCheckin(@Req() req: AuthedRequest, @Body() body: unknown, @Res() res: Response) {
+    this.assertOrganizerRole(req.user);
+    return this.send(
+      res,
+      await this.proxy.forward('order', 'POST', '/checkin/verify', {
+        body,
+        user: req.user,
+      }),
+    );
+  }
+
   @Get('checkout/:jobId')
   async checkoutStatus(
     @Req() req: AuthedRequest,
