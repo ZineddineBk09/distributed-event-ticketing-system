@@ -60,13 +60,6 @@ export class InventoryService {
   }
 
   async initInventory(input: InitInventoryInput) {
-    const existing = await this.prisma.seatInventory.count({
-      where: { eventId: input.eventId },
-    });
-    if (existing > 0) {
-      return { message: 'Inventory already initialized', count: existing };
-    }
-
     const seats = input.seatMap.sections.flatMap((section) =>
       section.rows.flatMap((row) =>
         row.seats.map((seat) => ({
@@ -79,8 +72,48 @@ export class InventoryService {
       ),
     );
 
-    await this.prisma.seatInventory.createMany({ data: seats });
+    const existing = await this.prisma.seatInventory.count({
+      where: { eventId: input.eventId },
+    });
+    if (existing > 0) {
+      if (existing !== seats.length) {
+        throw new ConflictException(
+          `Inventory mismatch for event ${input.eventId}: expected ${seats.length}, found ${existing}`,
+        );
+      }
+      return { message: 'Inventory already initialized', count: existing };
+    }
+
+    await this.prisma.seatInventory.createMany({ data: seats, skipDuplicates: true });
+    await this.redis.client.del(`event:closed:${input.eventId}`);
     return { message: 'Inventory initialized', count: seats.length };
+  }
+
+  async closeEventInventory(eventId: string) {
+    await this.redis.client.set(`event:closed:${eventId}`, '1');
+
+    const releasedSeats = await this.prisma.$queryRaw<Array<{ seat_id: string }>>`
+      UPDATE seat_inventory
+      SET status = 'available',
+          held_by = NULL,
+          held_until = NULL,
+          version = version + 1,
+          updated_at = NOW()
+      WHERE event_id = ${eventId}
+        AND status = 'held'
+      RETURNING seat_id
+    `;
+
+    for (const seat of releasedSeats) {
+      await this.redis.client.del(this.redis.seatKey(eventId, seat.seat_id));
+      await this.seatEvents.publishSeatUpdate({
+        eventId,
+        seatId: seat.seat_id,
+        status: SeatStatus.AVAILABLE,
+      });
+    }
+
+    return { closed: true, releasedHolds: releasedSeats.length };
   }
 
   async getEventSeats(eventId: string, viewerUserId?: string) {
@@ -112,6 +145,10 @@ export class InventoryService {
   }
 
   async holdSeat(eventId: string, seatId: string, userId: string) {
+    if (await this.redis.client.get(`event:closed:${eventId}`)) {
+      throw new ConflictException('Event is closed for ticket sales');
+    }
+
     const ttl = this.getHoldTtlSeconds();
     const heldUntil = new Date(Date.now() + ttl * 1000);
     const key = this.redis.seatKey(eventId, seatId);

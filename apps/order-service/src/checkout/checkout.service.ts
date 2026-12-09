@@ -2,6 +2,7 @@ import { Injectable, BadRequestException } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../redis/redis.service';
 import { CheckoutInput } from '@ticketing/shared';
 import { CheckoutJobData } from './checkout.processor';
 
@@ -9,6 +10,7 @@ import { CheckoutJobData } from './checkout.processor';
 export class CheckoutService {
   constructor(
     private prisma: PrismaService,
+    private redis: RedisService,
     @InjectQueue('checkout') private checkoutQueue: Queue<CheckoutJobData>,
   ) {}
 
@@ -17,6 +19,9 @@ export class CheckoutService {
     input: CheckoutInput,
     stripeCustomerId?: string,
   ) {
+    if (await this.redis.client.get(`event:closed:${input.eventId}`)) {
+      throw new BadRequestException('Event is closed for ticket sales');
+    }
     const seats = await this.prisma.seatInventory.findMany({
       where: {
         eventId: input.eventId,

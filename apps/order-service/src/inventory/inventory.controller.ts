@@ -20,6 +20,11 @@ export class InventoryController {
     return this.inventoryService.initInventory(input);
   }
 
+  @Post('events/:eventId/close')
+  closeEvent(@Param('eventId') eventId: string) {
+    return this.inventoryService.closeEventInventory(eventId);
+  }
+
   @Get('events/:eventId/seats')
   getSeats(
     @Param('eventId') eventId: string,

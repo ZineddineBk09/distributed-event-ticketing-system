@@ -6,6 +6,7 @@ export enum UserRole {
 
 export enum EventStatus {
   DRAFT = 'draft',
+  PUBLISHING = 'publishing',
   PUBLISHED = 'published',
   ARCHIVED = 'archived',
 }

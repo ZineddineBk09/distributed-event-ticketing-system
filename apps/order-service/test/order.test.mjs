@@ -12,7 +12,7 @@ test('InventoryService.holdSeat handles string SEAT_HOLD_TTL and rejects sold/re
   const seatEvents = { publishSeatUpdate: async (u) => published.push(u) };
   const redis = {
     seatKey: (e, s) => `seat:${e}:${s}`,
-    client: { set: async () => 'OK', eval: async () => 1 },
+    client: { get: async () => null, set: async () => 'OK', eval: async () => 1 },
   };
   const config = { get: (k, d) => (k === 'SEAT_HOLD_TTL' ? '300' : d) };
 

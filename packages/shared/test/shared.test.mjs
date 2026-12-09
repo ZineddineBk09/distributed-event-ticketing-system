@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ZodError, z } from 'zod';
-import { registerSchema, UserRole } from '../dist/index.js';
+import { registerSchema, seatMapSchema, UserRole } from '../dist/index.js';
 import {
   signInternalHeaders,
   verifyInternalRequest,
@@ -119,4 +119,29 @@ test('AllExceptionsFilter maps ZodError, CastError, Prisma errors, and sanitizes
   const unknownRes = capture(new Error('sensitive database connection string leaked'));
   assert.equal(unknownRes.statusCode, 500);
   assert.equal(unknownRes.body.message, 'Internal server error');
+});
+
+test('seatMapSchema rejects duplicate seat IDs across rows/sections', () => {
+  assert.throws(
+    () =>
+      seatMapSchema.parse({
+        sections: [
+          {
+            id: 'sec-1',
+            name: 'Floor',
+            rows: [
+              {
+                id: 'r1',
+                label: 'A',
+                seats: [
+                  { id: 'dup-1', label: '1', price: 50, x: 0, y: 0 },
+                  { id: 'dup-1', label: '2', price: 50, x: 1, y: 0 },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    /Duplicate seat ID/,
+  );
 });

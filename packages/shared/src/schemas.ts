@@ -21,9 +21,28 @@ export const sectionDefinitionSchema = z.object({
   rows: z.array(rowDefinitionSchema),
 });
 
-export const seatMapSchema = z.object({
-  sections: z.array(sectionDefinitionSchema),
-});
+export const seatMapSchema = z
+  .object({
+    sections: z.array(sectionDefinitionSchema),
+  })
+  .superRefine((val, ctx) => {
+    const seen = new Set<string>();
+    for (const section of val.sections) {
+      for (const row of section.rows) {
+        for (const seat of row.seats) {
+          if (seen.has(seat.id)) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: `Duplicate seat ID: ${seat.id}`,
+              path: ['sections'],
+            });
+            return;
+          }
+          seen.add(seat.id);
+        }
+      }
+    }
+  });
 
 export const registerSchema = z.object({
   email: z.string().email(),
